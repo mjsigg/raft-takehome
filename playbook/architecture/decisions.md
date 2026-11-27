@@ -1,59 +1,80 @@
 ---
-summary: Locked-in architecture, domain hypothesis, data pipeline, UI views, AI HITL contract, and delivery plan for raft-takehome.
-tags: [architecture, stack, birds, go, react, postgres, claude, sse]
+summary: Locked-in architecture, domain premise, multi-source ETL contract, reliability grading, UI views, System 1 (Jev) + System 2 (Claude) HITL loop, and delivery plan for Veterans Day Planner & Navigator.
+tags: [architecture, stack, veterans-day, go, react, postgres, jev, claude, sse]
 ---
 
 # Architecture & Stack Decisions (Locked In)
 
-## 1. Concept & Hypothesis
-- **Project:** Urban Bird Migration × Cultural Events Analyzer (*working name TBD*).
-- **Headliner:** *"How do dense urban events reshape bird migration — and how do we tell real ecological shifts apart from human observer bias?"*
-- **Core Question:** Do major cultural events (**Lunar New Year**, **Mid-Autumn Festival**) measurably shift bird sightings and migration patterns around urban Chinatowns over time—or are observed spikes driven by **human observer foot-traffic bias** or **fireworks disturbance** (tested against **July 4th** as a control event)?
-- **5 Pre-Seeded North American Chinatowns (spanning migratory flyways):**
-  1. **San Francisco** Chinatown (Pacific Flyway)
-  2. **New York City** Chinatown (Atlantic Flyway)
-  3. **Chicago** Chinatown (Mississippi Flyway)
-  4. **Houston** Asiatown / Chinatown (Central/Mississippi Flyway)
-  5. **Los Angeles** Chinatown (Pacific Flyway)
+## 1. Concept, Headliner & Story
+- **Project:** **Veterans Day Planner & Navigator**
+- **Headliner:** *"Know which businesses reliably honor Veterans Day — and navigate live day-of deals, wait times, and newly discovered offers with AI-assisted verification."*
+- **Why this target:** Strong mission resonance with RAFT (defense/military community), a clear two-mode operational workflow (**Planner** for multi-year reliability + **Live Navigator** for day-of execution), and a natural, real-world use case for contract-conforming ingestion agents, calibrated System 1 grading (Jev), System 2 route/conflict synthesis (Claude), and Human-in-the-Loop triage.
+- **Target Metro Areas (configurable in `config/metros.yaml`):**
+  1. **San Antonio, TX** ("Military City USA")
+  2. **San Diego, CA**
+  3. **Norfolk, VA**
 
 ## 2. Tech Stack & Topology
 - **2-Container Topology (Docker Compose):**
   1. **`postgres`** (PostgreSQL 16 with healthcheck, persistent volume, and startup SQL migrations).
   2. **`app`** (Go 1.22 server serving both `/api/*` + `/api/stream` SSE and the compiled React static bundle on `:8080` — avoiding an unnecessary Nginx proxy layer while keeping deployment simple and Cloud Run–ready).
-- **Backend:** **Go 1.22** (`net/http` stdlib router + `pgx/v5` connection pool), following `~/workspace/first-mate/playbook/coding/preferences.md`:
-  - Parse, don't validate (boundary constructors return typed domain structs).
-  - Explicit returns & errors as values (`(T, error)`).
-  - Procedural top-down entry points (`main` / handlers) with Carmack-style linear co-located functions and type-named constructors.
-- **Frontend:** **TypeScript + React 18 + Vite + Tailwind CSS**, `TanStack Query`, **Leaflet** (interactive map), **Recharts** (Day-0 timeline chart), native `EventSource` (SSE).
-- **CI:** **GitHub Actions** (Go test, React build, Docker build). Optional **GCP Cloud Run** deployment after local v1 is solid.
-- **Working Cadence:** Collaborative step-by-step build — walk through each architectural decision, data contract, and layer together rather than bulk-generating unattended.
+- **Repo & Config Convention (K8s `ConfigMap` + `Secret`-ready):**
+  - Flat `backend/` (`go.mod`, `main.go`, `models/`, `config/`, `db/`, `ingest/`, `analytics/`, `ai/`, `api/`).
+  - `frontend/` (TypeScript + React 18 + Vite + Tailwind CSS + `TanStack Query` + **Leaflet** + **Recharts** + native `EventSource` SSE).
+  - Root `config/*.yaml` (`metros.yaml`, `sources.yaml`, `grading.yaml` — non-secret domain config, K8s `ConfigMap`-style).
+  - Root `.env.example` (runtime settings & optional API keys — K8s `Secret`-style).
+  - Root `data/` (bundled reproducible historical seed file).
+- **Coding Style:** Follows `~/workspace/first-mate/playbook/coding/preferences.md` (parse don't validate, explicit returns & errors as values, Carmack-style linear co-located functions, procedural top-down entry points & type-named constructors).
+- **Working Cadence:** Collaborative step-by-step build — walk through each decision, contract, and layer together rather than bulk-generating unattended.
 
-## 3. Data Ingestion (Hybrid ETL → Base Tables → Projections)
-- **Extract:**
-  - **Historical Pre-Seed (2019–2025):** Real bird observation data fetched from **GBIF Occurrence API** (`taxonKey=212`, zero auth) / **iNaturalist API v1** (`taxon_id=3`, zero auth) around the 5 Chinatowns, bundled as a reproducible seed file (`data/seed_observations.jsonl.gz`) so `docker compose up --build` loads immediately without rate-limit risk.
-  - **Live Stream (Bonus):** Background Go goroutine gently polling iNaturalist for newest bird sightings (`taxon_id=3`), parsing into domain types, persisting to Postgres, and broadcasting over **SSE** (`/api/stream`).
-- **Transform & Load:** Strict Go boundary parser (`Observation(raw) (Observation, error)`) normalizes coords/dates, computes Haversine `distance_km` from site center, assigns taxonomic guild, and idempotently batch-upserts into base tables (`observations`, `sites`, `cultural_events`).
-- **Projections:** PostgreSQL views (`v_daily_site_metrics`, `v_event_aligned_observations`) project immutable base tables into analysis-ready slices without duplicating mutable copies, allowing future corroborating sources (weather, AQI, noise) to join cleanly.
+## 3. Data Ingestion (Multi-Source ETL → Base Tables → Projections)
+- **Sources (multi-type):**
+  - **National Franchises** (historical 2021–2025 Veterans Day offers across restaurant, coffee, retail, and service chains).
+  - **Local Businesses** (independent veteran-friendly spots in each metro).
+  - **Social Media & Community Corroborations** (Reddit/community/news posts verifying or flagging live changes).
+  - **Atypical / Unstructured Sources (Day-Of Agent Intake):** Messy flyers, local posts, or live user tips conformed by an ingestion agent into our strict `DealOffer` contract (`business`, `category`, `offer_summary`, `id_required`, `hours`, `location`, `source_type`, `evidence_url`).
+- **Base Tables (Immutable Source of Truth):**
+  - `businesses` (canonical venue identity, metro, category, lat/lon, franchise vs. local).
+  - `deal_sightings` (year-by-year historical & current-year offer records per business, idempotently upserted).
+  - `source_evidence` (corroborating links/posts/tips with raw payload JSONB for auditability).
+  - `live_updates` (real-time day-of operational status: open, wait time, sold out, deal modified, newly discovered).
+  - `ai_judgments` & `triage_decisions` (System 1 Jev scores, System 2 Claude summaries, and human HITL approvals/edits/flags).
+- **Projections (PostgreSQL Views):**
+  - `v_business_reliability` (multi-year streak count, active years, source diversity, corroboration count, reliability score, grade).
+  - `v_live_navigator_feed` (current-day active offers merged with latest wait/status updates and human triage state).
+- **Live Stream (SSE Bonus):** `/api/stream` pushes newly conformed day-of offers, live wait/status updates, and human triage approvals to connected React clients in real time.
 
-## 4. Non-Trivial Analytics Engine (Go + PostgreSQL)
-- **Day-0 Event Alignment:** Aligns observations `T-21` to `T+21` days around each year's exact lunar/calendar event date (2019–2025), comparing the **event window** (default `±7 days`, user-configurable) against the surrounding **seasonal baseline** (`±15..35 days`).
-- **Statistical Lift & Consistency:** Computes % lift/drop, z-score, sample size (`n`), and year-over-year consistency (`k/7 years` in the same direction).
-- **Observer-Effort Normalization:** Computes observer-effort ratio, sightings per active observer-day, and relative species share (%) so users can toggle *Raw* vs. *Effort-Normalized* to audit human foot-traffic bias.
-- **Taxonomic Grouping & Spatial Shift:** Groups observations into **Large Birds** (Raptors, Herons/Egrets, Gulls/Terns, Corvids, Waterfowl/Pelicans) vs. **Songbirds/Other**, and computes median **distance-from-neighborhood-center (`Δ km`)** shift during event vs. baseline.
+## 4. Non-Trivial Analytics & Reliability Grading (Go + PostgreSQL)
+- **4-Tier Reliability Grade (backed by a `0–100` Reliability Score):**
+  - **`Confirmed`** — Verified active for the current year from an authoritative or human-approved source.
+  - **`Likely`** — Consistent participation for `≥ 3` of the past `N` years (e.g., 3+ consecutive/recent years).
+  - **`Possible`** — Intermittent participation (`1–2` years) or single uncorroborated mention.
+  - **`Unsure`** — Conflicting reports, low corroboration, or atypical unverified tip awaiting triage.
+- **Reliability Score (`0–100`):** Weighted combination of multi-year streak consistency, recency, source diversity (franchise/official + local news + social corroboration), and negative penalties for conflicting/expired flags.
+- **Route & Category Analytics:** Aggregates offer coverage by meal/time-slot (Breakfast, Coffee, Lunch, Retail/Services, Dinner), ID requirement breakdown (`Military ID`, `VA Card`, `DD-214`, `Any Proof`), and proximity clustering for route planning.
 
 ## 5. UI Representations (KPI Strip + 3 Linked Views)
-0. **Executive KPI Strip:** Event Lift %, Z-Score, YoY Consistency, Median Distance Shift (`Δ km`), Observer-Effort Ratio.
-1. **Interactive Geospatial Map (Leaflet):** Selected Chinatown + concentric radius rings + median-distance shift ring, sightings colored by event-window vs. baseline (or bird guild), plus pulsing markers for incoming live SSE sightings.
-2. **Day-0 Event-Overlay Timeline Chart (Recharts):** Multi-year aligned curve (`T-21` to `T+21`) with shaded event window, baseline band, *Raw vs. Effort-Normalized* toggle, and *July 4th Control* overlay toggle.
-3. **Species & Guild Lift Drill-Down Table + Live Sightings Feed:** Ranked by lift, z-score, YoY consistency, and distance shift with inline bars; clicking a guild/species cross-filters the map & chart and scopes the AI panel.
+0. **Executive KPI Strip:** Total Tracked Businesses, `Confirmed` / `Likely` Counts, Active Live Updates Today, Pending HITL Triage Queue Count.
+1. **Interactive Navigator Map (Leaflet + Google Maps Handoff):**
+   - Zero-key OpenStreetMap/Leaflet map with business pins colored by reliability grade (`Confirmed` / `Likely` / `Possible` / `Unsure`), pulsing markers for live SSE discoveries/updates, and selected route polyline.
+   - One-click **"Navigate in Google Maps"** deep-link (`https://www.google.com/maps/dir/?api=1&...`) for any individual stop or multi-stop itinerary.
+2. **Planner Reliability Matrix & Analytics (Recharts + Drill-Down Table):**
+   - Multi-year consistency chart (`2021–2025` participation streaks & category distribution) + searchable/filterable table showing year-by-year checkmarks, reliability score (`0–100`), ID requirements, and corroboration count.
+   - Clicking a business/category cross-filters the map and scopes the AI/Triage panel.
+3. **Live Navigator Feed & Agent HITL Triage Panel (SSE):**
+   - Real-time stream of day-of status changes and atypical-source discoveries conformed into our `DealOffer` contract.
+   - Displays **Jev (System 1)** calibrated probability/confidence bars, confidence-gate badge, and one-click human triage controls (`Approve`, `Flag Wait / Sold Out`, `Edit Contract`, `Reject`).
 
-## 6. AI Insight Layer (System 1 Jev + System 2 Claude) & Human-in-the-Loop (HITL)
-- **System 1 — TypeSafe Jev (`jev-latest`, `POST https://api.typesafe.ai/v1/systemone`):** Fast, parallel, typed judgments on the computed `AnalysisSnapshot`:
-  - `verdict` (`choice`: `ecological_shift | observer_bias_artifact | fireworks_disturbance | inconclusive`) → calibrated probabilities + confidence.
-  - `observer_bias_likely` (`noul`: `0–1`).
-  - `signal_strength` (`score`: `1–5`).
-- **System 2 — Anthropic Claude (on-demand / escalated):** Synthesizes structured narrative findings, confounders, and `suggested_next_slice` citing the computed metrics, Jev's probability breakdown, and persisted user annotations.
-- **Zero-Key Fallback:** Deterministic statistical fallback when `TYPESAFE_API_KEY` and/or `ANTHROPIC_API_KEY` are unset so reviewers can run the full workflow with zero external keys.
+## 6. AI Insight Layer (Contract Agent + System 1 Jev + System 2 Claude) & HITL
+- **Atypical-Source Contract-Conformance Agent:** Parses unstructured text/posts/tips into a strictly validated `models.DealOffer` contract (never lets unparsed prose enter the DB or live feed).
+- **System 1 — TypeSafe Jev (`jev-latest`, `POST https://api.typesafe.ai/v1/systemone`):** Fast, parallel, typed judgments on structured business/offer snapshots:
+  - `reliability_grade` (`choice`: `confirmed | likely | possible | unsure`) → calibrated probabilities + confidence.
+  - `is_legitimate_offer` (`noul`: `0–1`).
+  - `corroboration_strength` (`score`: `1–5`).
+- **System 2 — Anthropic Claude (on-demand / escalated):**
+  - Reconciles conflicting corroborations on below-gate items.
+  - Generates/adjusts a practical **Veterans Day Itinerary** for the user's selected metro, preferences, and live wait-time constraints.
+- **Zero-Key Fallback:** Deterministic rule/scoring fallback when `TYPESAFE_API_KEY` and/or `ANTHROPIC_API_KEY` are unset so reviewers can test the full workflow via `docker compose up --build` with zero keys.
 - **Full HITL Loop (persisted in Postgres):**
-  - **Confidence Gate & Constraints:** User sets Jev's confidence threshold (e.g., `≥ 0.70`), analysis lens (*Test Migration Shift*, *Audit Observer Bias*, *Compare vs. July 4th Fireworks*, or custom hypothesis), min sample size, and effort-normalized / large-birds-only constraints. Below-gate verdicts flag for System 2 escalation.
-  - **Operator Feedback Loop:** Users tag/annotate insights (`Plausible`, `Observer Bias / Noise`, `Needs Follow-up` + note) and pin/exclude confounders; annotations persist in Postgres and feed back into subsequent scoped AI runs.
+  - User controls the **Jev confidence gate** (e.g., `≥ 0.75`), filter constraints (e.g., `Confirmed/Likely only`, `No DD-214 required`, `Local businesses only`), and triages below-gate/atypical offers (`Approve` / `Edit` / `Flag` / `Reject`).
+  - Every human decision persists in Postgres, immediately updates the live SSE Navigator feed, and feeds into subsequent AI route/reconciliation runs.

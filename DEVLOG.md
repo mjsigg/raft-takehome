@@ -1,27 +1,29 @@
 # Devlog — raft-takehome
 
-## 2026-11-26 — Project Kickoff & Full Architecture Lock-In (`/grill-me`)
+## 2026-11-27 — Target Pivot & Repo Initialization (`Veterans Day Planner & Navigator`)
 
 ### Context
-- Initialized `~/workspace/raft-takehome` with a project-local `playbook/` and this `DEVLOG.md`.
-- Captured the full RAFT Full Stack Tech Challenge brief in `playbook/challenge/brief.md`.
-- Completed `/grill-me` design interview and locked in the full architecture in `playbook/architecture/decisions.md`.
+- Pivoted the RAFT Full Stack Tech Challenge target to **Veterans Day Planner & Navigator** — stronger mission alignment with RAFT (defense/military community), a crisp Planner vs. Live Navigator workflow, and a natural fit for contract-conforming ingestion agents + System 1 (Jev) confidence gating + System 2 (Claude) route/conflict synthesis + live SSE updates.
+- Initialized private GitHub repo (`https://github.com/mjsigg/raft-takehome`) for remote development.
 
 ### Locked-In Decisions
-- **Concept & Headliner:** Urban Bird Migration × Cultural Events Analyzer — *"How do dense urban events reshape bird migration — and how do we tell real ecological shifts apart from human observer bias?"* (5 North American Chinatowns across flyways: SF, NYC, Chicago, Houston, LA × Lunar New Year, Mid-Autumn Festival, and July 4th fireworks control).
-- **Topology:** 2-container Docker Compose (`postgres` + `app` Go server serving both `/api/*` + `/api/stream` SSE and compiled React `dist/` on `:8080`, avoiding an unnecessary Nginx proxy layer).
-- **Repo & Config Convention:** Flat `backend/` (`main.go`, `models/`, `config/`, `db/`, `ingest/`, `analytics/`, `ai/`, `api/`), `frontend/`, root `config/*.yaml` (`sites.yaml`, `events.yaml`, `guilds.yaml` — K8s `ConfigMap`-style), `.env.example` (secrets/runtime overrides), and `data/` (bundled seed data).
-- **Data Strategy:** Hybrid ETL → immutable base tables (`observations`, `sites`, `cultural_events`) → PostgreSQL projection views (`v_daily_site_metrics`, `v_event_aligned_observations`), pre-seeded 2019–2025 GBIF/iNaturalist data + live iNaturalist SSE stream.
-- **Stack:** Go 1.22 (`net/http` + `pgx/v5`) + TypeScript/React (Vite + Tailwind + Leaflet + Recharts) + PostgreSQL 16 + Docker Compose.
-- **Analytics:** Day-0 event alignment, event-vs-baseline lift & z-score, YoY consistency, observer-effort normalization toggle, Large Birds taxonomic grouping, and median distance-from-center (`Δ km`) shift.
-- **UI:** Executive KPI Strip + 3 linked views (Interactive Map with concentric/displacement rings + Day-0 Event-Overlay Timeline with Raw/Effort-Normalized & July 4th control toggles + Species/Guild Lift Table & Live SSE Feed).
-- **AI + HITL:** System 1 **TypeSafe Jev** (`jev-latest` for fast, parallel, calibrated typed verdicts/confidence) + System 2 **Anthropic Claude** (on-demand/escalated narrative synthesis) + deterministic statistical fallback when keys are unset; full HITL loop with user confidence gate, lens/constraints/hypothesis, and persisted operator annotations/confounder exclusions in Postgres.
+- **Concept & Headliner:** **Veterans Day Planner & Navigator** — *"Know which businesses reliably honor Veterans Day — and navigate live day-of deals, wait times, and newly discovered offers with AI-assisted verification."*
+- **Target Metros (configurable in `config/metros.yaml`):** San Antonio TX, San Diego CA, Norfolk VA.
+- **Topology:** 2-container Docker Compose (`postgres` + `app` Go server serving `/api/*`, `/api/stream` SSE, and compiled React `dist/` on `:8080`, avoiding an unnecessary Nginx proxy layer).
+- **Repo & Config Convention:** Flat `backend/` (`go.mod`, `main.go`, `models/`, `config/`, `db/`, `ingest/`, `analytics/`, `ai/`, `api/`), `frontend/`, root `config/*.yaml` (`metros.yaml`, `sources.yaml`, `grading.yaml` — K8s `ConfigMap`-style), `.env.example` (K8s `Secret`-style), and `data/` (bundled seed data).
+- **Data Strategy (Multi-Source ETL → Base Tables → Projections):** National franchises + local businesses + social media corroborations + atypical day-of source intake → immutable base tables (`businesses`, `deal_sightings`, `source_evidence`, `live_updates`, `ai_judgments`, `triage_decisions`) → PostgreSQL projection views (`v_business_reliability`, `v_live_navigator_feed`) + live SSE stream (`/api/stream`).
+- **Analytics & Reliability Grading:** 4-tier scale (`Confirmed` | `Likely` ≥3 yrs | `Possible` 1–2 yrs | `Unsure`) backed by a `0–100` reliability score (multi-year streak consistency + recency + source diversity - conflict penalties).
+- **UI:** Executive KPI Strip + 3 linked views:
+  1. **Interactive Navigator Map** (zero-key Leaflet/OSM + one-click **"Navigate in Google Maps"** deep-link handoff + pulsing live SSE updates).
+  2. **Planner Reliability Matrix & Analytics** (Recharts multi-year consistency chart + drill-down table with 2021–2025 streaks, reliability scores, ID requirements, corroborations).
+  3. **Live Navigator Feed & Agent HITL Triage Panel** (SSE stream + atypical-source contract-conformance intake + Jev confidence bars + human Approve/Flag/Edit/Reject controls + Claude itinerary builder).
+- **AI + HITL:** Atypical-source contract-conformance agent → System 1 **TypeSafe Jev** (`jev-latest` calibrated grading & confidence gate) → Human Triage Queue → System 2 **Anthropic Claude** (conflict reconciliation & Veterans Day itinerary optimization), with deterministic zero-key fallback.
 - **Ops & Cadence:** Local Docker Compose + GitHub Actions CI + thorough `README.md`; optional GCP Cloud Run deploy after local v1 is solid. Building collaboratively step-by-step.
 
 ### Next Steps
-1. Initialize git repo, commit playbook + devlog + `.gitignore`, and push to private GitHub repo (`raft-takehome`).
-2. Build base config layer (`config/{sites,events,guilds}.yaml`, `.env.example`, `backend/go.mod`, `backend/config/config.go` + tests) and review together.
-3. Probe real 2019–2025 GBIF/iNaturalist bird observations for SF Chinatown, verify data density, and build seed fetcher (`data/seed_observations.jsonl.gz`).
-4. Build PostgreSQL schema/migrations + projection views + Go backend (`models`, `db`, `ingest`, `analytics`, `ai`, `api` + SSE).
-5. Build React/TS frontend (KPI strip + 3 linked views + AI HITL panel).
+1. Build base config layer (`config/{metros,sources,grading}.yaml`, `.env.example`, `backend/go.mod`, `backend/config/config.go` + tests) and walk through together.
+2. Design core `models/` contracts (`Business`, `DealOffer`, `DealSighting`, `SourceEvidence`, `LiveUpdate`, `ReliabilityGrade`) using "parse, don't validate".
+3. Build PostgreSQL schema/migrations + projection views + historical multi-year seed dataset (`data/seed_deals.jsonl.gz`) + live SSE simulator/feed.
+4. Build Go backend (`db`, `ingest`, `analytics`, `ai` [contract agent + Jev + Claude + fallback], `api` + SSE).
+5. Build React/TS frontend (KPI strip + Leaflet map with Google Maps deep-link + Planner matrix/chart + Live Navigator & HITL Triage panel).
 6. Verify full `docker compose up --build` end-to-end + write `README.md` with architecture & tradeoffs + grant GitHub read access to RAFT reviewers.

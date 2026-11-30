@@ -1,0 +1,23 @@
+[
+  {
+    "listing": {
+      "observed_merchant": "Example Café",
+      "offer_summary": "Complimentary coffee for veterans",
+      "stated_dates": "November 11, 2026",
+      "year": 2026,
+      "valid_from": "2026-11-11",
+      "valid_through": "2026-11-11",
+      "eligibility": ["veterans"],
+      "requires_id": true,
+      "id_proof": "Proof of service",
+      "location_scope": "participating cafés",
+      "status": "unverified"
+    },
+    "evidence": {
+      "source_type": "atypical_tip",
+      "source_name": "publisher.example",
+      "evidence_url": "https://publisher.example/article?edition=2",
+      "excerpt": "Example Café offers veterans a complimentary coffee on November 11, 2026 at participating cafés. Proof of service is required."
+    }
+  }
+]

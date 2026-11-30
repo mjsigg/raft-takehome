@@ -1,0 +1,456 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mjsigg/raft-takehome/backend/ai"
+	"github.com/mjsigg/raft-takehome/backend/deals"
+	"github.com/mjsigg/raft-takehome/backend/ingest"
+)
+
+type SourceIntakeSettings struct {
+	GateProvider    ai.Provider      `json:"gate_provider"`
+	DefaultModel    string           `json:"default_model"`
+	AvailableModels []string         `json:"available_models"`
+	Timezone        string           `json:"timezone"`
+	BaseClaude      *ai.ClaudeClient `json:"-"`
+}
+
+type SourceDocumentsResponse struct {
+	Enabled   bool                    `json:"enabled"`
+	Timezone  string                  `json:"timezone"`
+	Settings  SourceIntakeSettings    `json:"settings"`
+	Prompts   ingest.SourcePrompts    `json:"prompts"`
+	Documents []ingest.SourceDocument `json:"documents"`
+}
+
+type SubmitSourceRequest struct {
+	URL           string `json:"url"`
+	FocusMerchant string `json:"focus_merchant,omitempty"`
+	Depth         int    `json:"depth,omitempty"`
+	Model         string `json:"model,omitempty"`
+	BypassGate    bool   `json:"bypass_gate,omitempty"`
+}
+
+type DiscoverSourcesRequest struct {
+	Query string  `json:"query,omitempty"`
+	Lat   float64 `json:"lat,omitempty"`
+	Lon   float64 `json:"lon,omitempty"`
+	Year  int     `json:"year,omitempty"`
+}
+
+type DiscoveredSourceItem struct {
+	Title             string `json:"title"`
+	URL               string `json:"url"`
+	Reason            string `json:"reason"`
+	AlreadyRegistered bool   `json:"already_registered"`
+}
+
+type DiscoverSourcesResponse struct {
+	AreaLabel string                 `json:"area_label"`
+	Sources   []DiscoveredSourceItem `json:"sources"`
+}
+
+func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.SourceGate, extractor ingest.SourceExtractor, maxInputBytes int, settings SourceIntakeSettings) {
+	if settings.Timezone == "" {
+		settings.Timezone = "UTC"
+	}
+	allowedModels := make(map[string]bool, len(settings.AvailableModels))
+	for _, m := range settings.AvailableModels {
+		allowedModels[m] = true
+	}
+	inFlight := make(chan struct{}, 2)
+
+	mux.HandleFunc(string(RouteListSourceDocuments), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localSourceRequest(r) {
+			writeError(w, http.StatusForbidden, "Source intake is available on the local map only.")
+			return
+		}
+		response := SourceDocumentsResponse{
+			Enabled:   pool != nil,
+			Timezone:  settings.Timezone,
+			Settings:  settings,
+			Prompts:   ingest.PipelinePrompts(),
+			Documents: make([]ingest.SourceDocument, 0),
+		}
+		if pool != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			docs, err := ingest.ListSourceDocuments(ctx, pool)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "Could not load source documents.")
+				return
+			}
+			markCandidatesInDB(ctx, pool, docs)
+			response.Documents = docs
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc(string(RouteSubmitSourceDocument), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localSourceRequest(r) {
+			writeError(w, http.StatusForbidden, "Source intake requires a same-origin request to the local map.")
+			return
+		}
+		if pool == nil {
+			writeError(w, http.StatusServiceUnavailable, "Source intake requires the map database.")
+			return
+		}
+		kind, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if mediaErr != nil || kind != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "Submit the source as JSON.")
+			return
+		}
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(4 * time.Second))
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+		var input SubmitSourceRequest
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, "Submit one public source URL as JSON.")
+			return
+		}
+		if input.Depth < 0 || input.Depth > 1 {
+			writeError(w, http.StatusBadRequest, "depth must be 0 or 1")
+			return
+		}
+		activeExtractor := extractor
+		if requestedModel := strings.TrimSpace(input.Model); requestedModel != "" {
+			if len(allowedModels) > 0 && !allowedModels[requestedModel] {
+				writeError(w, http.StatusBadRequest, "unsupported model selection")
+				return
+			}
+			if settings.BaseClaude != nil {
+				activeExtractor = settings.BaseClaude.WithModel(requestedModel)
+			}
+		}
+		target, err := ingest.ParsePublicSourceURL(input.URL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		opts := ingest.SourceOptions{
+			FocusMerchant: strings.TrimSpace(input.FocusMerchant),
+			Depth:         input.Depth,
+			BypassGate:    input.BypassGate,
+		}
+		select {
+		case inFlight <- struct{}{}:
+			defer func() { <-inFlight }()
+		default:
+			writeError(w, http.StatusTooManyRequests, "Source checks are busy. Try again shortly.")
+			return
+		}
+		// Public fetch, System 1 gate, optional System 2 extraction, and depth-1 hops use bounded budgets.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(120 * time.Second))
+
+		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("X-Accel-Buffering", "no")
+			flusher, _ := w.(http.Flusher)
+			var writeMu sync.Mutex
+			sendEvent := func(ev ingest.StageEvent) {
+				if ev.Document != nil && len(ev.Document.Candidates) > 0 {
+					slice := []ingest.SourceDocument{*ev.Document}
+					markCandidatesInDB(r.Context(), pool, slice)
+					ev.Document = &slice[0]
+				}
+				payload, err := json.Marshal(ev)
+				if err != nil {
+					return
+				}
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				fmt.Fprintf(w, "event: stage\ndata: %s\n\n", payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if _, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, sendEvent); err != nil {
+				sendEvent(ingest.StageEvent{Stage: "error", State: "fail", Summary: "Could not save the source check."})
+			}
+			return
+		}
+
+		document, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, nil)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Could not save the source check.")
+			return
+		}
+		slice := []ingest.SourceDocument{document}
+		markCandidatesInDB(r.Context(), pool, slice)
+		writeJSON(w, http.StatusOK, slice[0])
+	})
+
+	mux.HandleFunc(string(RoutePromoteSourceCandidate), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localSourceRequest(r) {
+			writeError(w, http.StatusForbidden, "Source promotion requires a same-origin request to the local map.")
+			return
+		}
+		if pool == nil {
+			writeError(w, http.StatusServiceUnavailable, "Source promotion requires the map database.")
+			return
+		}
+		var input ingest.PromoteInput
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		input.SourceDocumentID = r.PathValue("id")
+		promoted, err := ingest.PromoteCandidate(r.Context(), pool, input)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, promoted)
+	})
+
+	mux.HandleFunc(string(RouteDiscoverSources), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localSourceRequest(r) {
+			writeError(w, http.StatusForbidden, "Source discovery requires a same-origin local request.")
+			return
+		}
+		if settings.BaseClaude == nil {
+			writeError(w, http.StatusServiceUnavailable, "Source discovery requires ANTHROPIC_API_KEY.")
+			return
+		}
+		var req DiscoverSourcesRequest
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		year := req.Year
+		if year == 0 {
+			year = time.Now().UTC().Year()
+		}
+		if _, err := deals.ParseYear(year); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second))
+		var (
+			found ai.DiscoveredSources
+			err   error
+		)
+		if q := strings.TrimSpace(req.Query); q != "" {
+			found, err = settings.BaseClaude.DiscoverSourceURLsByQuery(r.Context(), q, year)
+			if err != nil {
+				slog.Warn("discover sources by query failed", "query", q, "error", err)
+				writeDomainError(w, err)
+				return
+			}
+		} else {
+			coords, cErr := deals.ParseCoords(req.Lat, req.Lon)
+			if cErr != nil {
+				writeDomainError(w, cErr)
+				return
+			}
+			found, err = settings.BaseClaude.DiscoverSourceURLs(r.Context(), coords, year)
+			if err != nil {
+				slog.Warn("discover sources failed", "lat", coords.Lat, "lon", coords.Lon, "error", err)
+				writeDomainError(w, err)
+				return
+			}
+		}
+
+		// Filter to valid public URLs and check which are already registered in source_documents.
+		seen := make(map[string]bool, len(found.Sources))
+		cleanURLs := make([]string, 0, len(found.Sources))
+		items := make([]DiscoveredSourceItem, 0, len(found.Sources))
+		for _, src := range found.Sources {
+			parsed, parseErr := ingest.ParsePublicSourceURL(src.URL)
+			if parseErr != nil {
+				continue
+			}
+			normURL := parsed.String()
+			if seen[normURL] {
+				continue
+			}
+			seen[normURL] = true
+			cleanURLs = append(cleanURLs, normURL)
+			items = append(items, DiscoveredSourceItem{
+				Title:  strings.TrimSpace(src.Title),
+				URL:    normURL,
+				Reason: strings.TrimSpace(src.Reason),
+			})
+		}
+
+		if pool != nil && len(cleanURLs) > 0 {
+			rows, qErr := pool.Query(r.Context(), `
+				SELECT canonical_url FROM source_documents
+				WHERE canonical_url = ANY($1::text[])`, cleanURLs)
+			if qErr == nil {
+				registered := make(map[string]bool)
+				for rows.Next() {
+					var u string
+					if rows.Scan(&u) == nil {
+						registered[u] = true
+					}
+				}
+				rows.Close()
+				for i := range items {
+					items[i].AlreadyRegistered = registered[items[i].URL]
+				}
+			}
+		}
+
+		writeJSON(w, http.StatusOK, DiscoverSourcesResponse{
+			AreaLabel: strings.TrimSpace(found.AreaLabel),
+			Sources:   items,
+		})
+	})
+
+	type ScanAreaRequest struct {
+		Lat          float64 `json:"lat"`
+		Lon          float64 `json:"lon"`
+		RadiusMeters int     `json:"radius_meters,omitempty"`
+		Category     string  `json:"category,omitempty"`
+		Limit        int     `json:"limit,omitempty"`
+	}
+	type ScanAreaResponse struct {
+		Category   string                     `json:"category"`
+		Total      int                        `json:"total"`
+		Businesses []ingest.LocalBusinessLead `json:"businesses"`
+	}
+
+	mux.HandleFunc(string(RouteScanAreaBusinesses), func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var req ScanAreaRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		coords, err := deals.ParseCoords(req.Lat, req.Lon)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		cat := strings.TrimSpace(strings.ToLower(req.Category))
+		if cat == "" {
+			cat = "all"
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second))
+		leads, err := ingest.ScanOverpassArea(r.Context(), coords, req.RadiusMeters, cat, req.Limit)
+		if err != nil {
+			slog.Warn("scan-area overpass failed", "lat", coords.Lat, "lon", coords.Lon, "category", cat, "error", err)
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+
+		// Cross-check discovered website URLs against registered source_documents.
+		if pool != nil && len(leads) > 0 {
+			urls := make([]string, 0, len(leads))
+			for _, lead := range leads {
+				if lead.WebsiteURL != "" {
+					urls = append(urls, lead.WebsiteURL)
+				}
+			}
+			if len(urls) > 0 {
+				rows, qErr := pool.Query(r.Context(), `
+					SELECT canonical_url FROM source_documents
+					WHERE canonical_url = ANY($1::text[])`, urls)
+				if qErr == nil {
+					registered := make(map[string]bool)
+					for rows.Next() {
+						var u string
+						if rows.Scan(&u) == nil {
+							registered[u] = true
+						}
+					}
+					rows.Close()
+					for i := range leads {
+						if leads[i].WebsiteURL != "" {
+							leads[i].AlreadyRegistered = registered[leads[i].WebsiteURL]
+						}
+					}
+				}
+			}
+		}
+
+		writeJSON(w, http.StatusOK, ScanAreaResponse{
+			Category:   cat,
+			Total:      len(leads),
+			Businesses: leads,
+		})
+	})
+}
+
+func markCandidatesInDB(ctx context.Context, pool *pgxpool.Pool, docs []ingest.SourceDocument) {
+	if pool == nil || len(docs) == 0 {
+		return
+	}
+	rows, err := pool.Query(ctx, `SELECT business_id, year FROM deal_listings`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	byBizYear := make(map[string]bool)
+	byBiz := make(map[string]bool)
+	for rows.Next() {
+		var bizID string
+		var yr int
+		if rows.Scan(&bizID, &yr) == nil {
+			byBiz[bizID] = true
+			byBizYear[fmt.Sprintf("%s:%d", bizID, yr)] = true
+		}
+	}
+	for i := range docs {
+		for j := range docs[i].Candidates {
+			c := &docs[i].Candidates[j]
+			slug := ingest.SlugifyBusinessID(c.Listing.ObservedMerchant)
+			if slug == "" {
+				continue
+			}
+			if c.Listing.Year != nil {
+				c.AlreadyInDB = byBizYear[fmt.Sprintf("%s:%d", slug, *c.Listing.Year)] || byBiz[slug]
+			} else {
+				c.AlreadyInDB = byBiz[slug]
+			}
+		}
+	}
+}
+
+func localSourceRequest(r *http.Request) bool {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(peer).IsLoopback() {
+		return false
+	}
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		return err == nil && u.User == nil && strings.EqualFold(u.Host, r.Host) &&
+			(u.Scheme == "http" && r.TLS == nil || u.Scheme == "https" && r.TLS != nil)
+	}
+	return true
+}

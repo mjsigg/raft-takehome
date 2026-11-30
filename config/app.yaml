@@ -1,0 +1,36 @@
+# Non-secret runtime configuration (Helm values.yaml / K8s ConfigMap equivalent).
+# Secrets (DATABASE_URL, TYPESAFE_API_KEY, ANTHROPIC_API_KEY) live in .env / K8s Secret.
+
+server:
+  port: 8080
+  read_timeout_seconds: 10
+  write_timeout_seconds: 30
+  static_dir: ../frontend/dist
+  log_level: info
+
+database:
+  max_conns: 10
+  min_conns: 2
+
+ai:
+  typesafe_base_url: https://api.typesafe.ai/v1
+  anthropic_base_url: https://api.anthropic.com
+  jev_model: jev-latest
+  claude_model: claude-sonnet-5-5
+  extraction_model: claude-haiku-5-5
+  available_models:
+    - claude-haiku-5-5
+    - claude-sonnet-5-5
+    - claude-opus-5-5
+  timeout_seconds: 15
+  extraction_timeout_seconds: 60
+  max_input_bytes: 98304
+  max_output_tokens: 8192
+  thinking_budget_tokens: 0
+  default_confidence_gate: 0.75
+
+app:
+  current_year: 2026
+  timezone: UTC
+  seed_on_startup: false
+  simulator_interval_seconds: 15

@@ -1,0 +1,224 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/mjsigg/raft-takehome/backend/config"
+	"github.com/mjsigg/raft-takehome/backend/deals"
+)
+
+var (
+	ErrRateLimited         = errors.New("ai provider rate limited")
+	ErrProviderUnavailable = errors.New("ai provider unavailable")
+	ErrInvalidResponse     = errors.New("ai provider invalid response")
+)
+
+func providerStatusError(provider string, status int) error {
+	if status == 429 {
+		return fmt.Errorf("%s returned HTTP %d: %w", provider, status, ErrRateLimited)
+	}
+	return fmt.Errorf("%s returned HTTP %d: %w", provider, status, ErrProviderUnavailable)
+}
+
+type Provider string
+
+const (
+	ProviderJev           Provider = "jev"
+	ProviderClaude        Provider = "claude"
+	ProviderDeterministic Provider = "deterministic"
+)
+
+// Small consumer interfaces for Grader and Planner.
+// Mode is chosen explicitly at startup in NewService — no silent fallbacks on API errors.
+type Grader interface {
+	Grade(ctx context.Context, snap GradeSnapshot) (Judgment, error)
+}
+
+type Planner interface {
+	PlanItinerary(ctx context.Context, req ItineraryRequest, candidates []deals.NavigatorDeal) (Itinerary, error)
+}
+
+// SourceGate is the System 1 fast intent check run before spending a System 2 extraction call.
+type SourceGate interface {
+	CheckSourceRelevance(ctx context.Context, pageURL, pageText string) (SourceGateResult, error)
+}
+
+type SourceGateResult struct {
+	Relevant   bool     `json:"relevant"`
+	Confidence float64  `json:"confidence"`
+	Kind       string   `json:"kind"`
+	Provider   Provider `json:"provider"`
+	Rationale  string   `json:"rationale,omitempty"`
+}
+
+// --- Domain Structs (top-down) ---
+
+type GradeSnapshot struct {
+	ListingID       string              `json:"listing_id"`
+	BusinessID      deals.BusinessID    `json:"business_id"`
+	BusinessName    string              `json:"business_name"`
+	Scope           deals.Scope         `json:"scope"`
+	Category        deals.Category      `json:"category"`
+	Year            deals.Year          `json:"year"`
+	OfferSummary    string              `json:"offer_summary"`
+	Status          deals.ListingStatus `json:"status"`
+	ActiveYears     []int               `json:"active_years"`
+	DistinctSources int                 `json:"distinct_sources"`
+}
+
+type Judgment struct {
+	ID                 string      `json:"id,omitempty"`
+	DealListingID      string      `json:"deal_listing_id"`
+	Provider           Provider    `json:"provider"`
+	ModelName          string      `json:"model_name"`
+	PredictedGrade     deals.Grade `json:"predicted_grade"`
+	Confidence         float64     `json:"confidence"`
+	IsLegitimateProb   float64     `json:"is_legitimate_prob"`
+	CorroborationScore int         `json:"corroboration_score"`
+	Rationale          string      `json:"rationale"`
+	CreatedAt          time.Time   `json:"created_at,omitempty"`
+}
+
+type ItineraryRequest struct {
+	Metro          deals.MetroID    `json:"metro"`
+	OnlyConfirmed  bool             `json:"only_confirmed"`
+	ExcludeDD214   bool             `json:"exclude_dd214"`
+	PreferLocal    bool             `json:"prefer_local"`
+	MaxStops       int              `json:"max_stops"`
+	Categories     []deals.Category `json:"categories,omitempty"`
+	ConfidenceGate float64          `json:"confidence_gate"`
+}
+
+type ItineraryStop struct {
+	Order        int              `json:"order"`
+	TimeWindow   deals.TimeWindow `json:"time_window"`
+	BusinessName string           `json:"business_name"`
+	Category     deals.Category   `json:"category"`
+	OfferSummary string           `json:"offer_summary"`
+	Address      string           `json:"address"`
+	Coords       deals.Coords     `json:"coords"`
+	IDRequired   deals.IDProof    `json:"id_required"`
+	HoursNote    string           `json:"hours_note"`
+}
+
+type Itinerary struct {
+	Metro         deals.MetroID   `json:"metro"`
+	Provider      Provider        `json:"provider"`
+	ModelName     string          `json:"model_name"`
+	Summary       string          `json:"summary"`
+	Stops         []ItineraryStop `json:"stops"`
+	GoogleMapsURL string          `json:"google_maps_url"`
+	GeneratedAt   time.Time       `json:"generated_at"`
+}
+
+// Service composes explicit Grader, Planner, SourceGate, and optional source Extractor providers.
+type Service struct {
+	Grader          Grader
+	Planner         Planner
+	SourceGate      SourceGate
+	Extractor       *ClaudeClient
+	GraderProvider  Provider
+	PlannerProvider Provider
+	MaxInputBytes   int
+}
+
+// NewService selects Jev / Claude when their API keys are configured, or explicitly
+// runs in deterministic mode when keys are unset. Remote errors are never silently swallowed.
+func NewService(cfg config.Config) (Service, error) {
+	local := DeterministicEngine{}
+	maxInputBytes := cfg.AI.MaxInputBytes
+	if maxInputBytes <= 0 {
+		maxInputBytes = 96 << 10
+	}
+	svc := Service{
+		Grader:          local,
+		Planner:         local,
+		SourceGate:      local,
+		GraderProvider:  ProviderDeterministic,
+		PlannerProvider: ProviderDeterministic,
+		MaxInputBytes:   maxInputBytes,
+	}
+
+	timeout := time.Duration(cfg.AI.TimeoutSeconds) * time.Second
+	if cfg.Secrets.TypesafeAPIKey != "" {
+		jev, err := NewJevClient(JevConfig{
+			BaseURL:        cfg.AI.TypesafeBaseURL,
+			APIKey:         cfg.Secrets.TypesafeAPIKey,
+			Model:          cfg.AI.JevModel,
+			Timeout:        timeout,
+			MaxInputBytes:  maxInputBytes,
+			ConfidenceGate: cfg.AI.DefaultConfidenceGate,
+		})
+		if err != nil {
+			return Service{}, err
+		}
+		svc.Grader = jev
+		svc.SourceGate = jev
+		svc.GraderProvider = ProviderJev
+	}
+	if cfg.Secrets.AnthropicAPIKey != "" {
+		claude, err := NewClaudeClient(ClaudeConfig{
+			BaseURL:              cfg.AI.AnthropicBaseURL,
+			APIKey:               cfg.Secrets.AnthropicAPIKey,
+			Model:                cfg.AI.ClaudeModel,
+			Timeout:              timeout,
+			MaxOutputTokens:      cfg.AI.MaxOutputTokens,
+			ThinkingBudgetTokens: cfg.AI.ThinkingBudgetTokens,
+		})
+		if err != nil {
+			return Service{}, err
+		}
+		svc.Planner = claude
+		svc.PlannerProvider = ProviderClaude
+
+		extractionTimeout := time.Duration(cfg.AI.ExtractionTimeoutSeconds) * time.Second
+		if extractionTimeout <= 0 {
+			extractionTimeout = timeout
+		}
+		extractionModel := cfg.AI.ExtractionModel
+		if extractionModel == "" {
+			extractionModel = cfg.AI.ClaudeModel
+		}
+		extractor, err := NewClaudeClient(ClaudeConfig{
+			BaseURL:              cfg.AI.AnthropicBaseURL,
+			APIKey:               cfg.Secrets.AnthropicAPIKey,
+			Model:                extractionModel,
+			Timeout:              extractionTimeout,
+			MaxOutputTokens:      cfg.AI.MaxOutputTokens,
+			ThinkingBudgetTokens: cfg.AI.ThinkingBudgetTokens,
+		})
+		if err != nil {
+			return Service{}, err
+		}
+		svc.Extractor = extractor
+	}
+	return svc, nil
+}
+
+// BuildGoogleMapsURL creates a zero-key multi-stop Google Maps Directions URL.
+func BuildGoogleMapsURL(stops []ItineraryStop) string {
+	if len(stops) == 0 {
+		return ""
+	}
+	coordStr := func(c deals.Coords) string {
+		return fmt.Sprintf("%.5f,%.5f", c.Lat, c.Lon)
+	}
+	params := url.Values{}
+	params.Set("api", "1")
+	params.Set("travelmode", "driving")
+	params.Set("destination", coordStr(stops[len(stops)-1].Coords))
+
+	if len(stops) > 1 {
+		waypoints := make([]string, 0, len(stops)-1)
+		for _, s := range stops[:len(stops)-1] {
+			waypoints = append(waypoints, coordStr(s.Coords))
+		}
+		params.Set("waypoints", strings.Join(waypoints, "|"))
+	}
+	return "https://www.google.com/maps/dir/?" + params.Encode()
+}

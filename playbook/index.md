@@ -20,6 +20,9 @@ Follows the global playbook format (`~/workspace/first-mate/playbook/index.md`):
 
 ### Architecture & Design
 - [decisions.md](architecture/decisions.md) — Living architecture decisions, locked-in stack choices, and open design tradeoffs. (`architecture`, `stack`, `tradeoffs`, `postgres`, `docker`)
+  - [First-Pass Map POC](architecture/decisions.md#7-first-pass-map-poc-database-free) — Run place discovery locally and troubleshoot Overpass failures.
+  - [First Deal Source](architecture/decisions.md#8-first-deal-source-va-news-veterans-day-2026) — Run VA News ingestion and inspect evidence for Veterans Day 2026.
+  - [Public Source URL Intake](architecture/decisions.md#9-public-source-url-intake) — Register public pages and review grounded offer candidates as JSON.
 
 ### Challenge & Requirements
 - [brief.md](challenge/brief.md) — RAFT Full Stack Tech Challenge requirements, preferred stack, and submission checklist. (`raft`, `requirements`, `submission`, `checklist`)

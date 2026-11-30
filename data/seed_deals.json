@@ -1,0 +1,408 @@
+{
+  "businesses": [
+    {
+      "id": "starbucks",
+      "name": "Starbucks",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.starbucks.com/"
+    },
+    {
+      "id": "golden-corral",
+      "name": "Golden Corral",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.goldencorral.com/"
+    },
+    {
+      "id": "great-clips",
+      "name": "Great Clips",
+      "scope": "national_franchise",
+      "category": "service",
+      "website_url": "https://www.greatclips.com/"
+    },
+    {
+      "id": "san-antonio-zoo",
+      "name": "San Antonio Zoo",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://sazoo.org/"
+    },
+    {
+      "id": "alamo-exhibit",
+      "name": "Alamo Exhibit",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://www.thealamo.org/"
+    },
+    {
+      "id": "six-flags-fiesta-texas",
+      "name": "Six Flags Fiesta Texas",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://www.sixflags.com/fiestatexas/"
+    },
+    {
+      "id": "uss-midway-museum",
+      "name": "USS Midway Museum",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://www.midway.org/"
+    },
+    {
+      "id": "nauticus-wisconsin",
+      "name": "Nauticus & Battleship Wisconsin",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://nauticus.org/"
+    }
+  ],
+  "locations": [
+    {
+      "business_id": "starbucks",
+      "metro": "san-antonio",
+      "address": "110 E Houston St",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.4267,
+      "lon": -98.4911,
+      "phone": "210-555-0101"
+    },
+    {
+      "business_id": "golden-corral",
+      "metro": "san-antonio",
+      "address": "9111 N Loop 1604 W",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.5561,
+      "lon": -98.6634,
+      "phone": "210-555-0102"
+    },
+    {
+      "business_id": "great-clips",
+      "metro": "san-antonio",
+      "address": "255 E Basse Rd",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.4975,
+      "lon": -98.4812,
+      "phone": "210-555-0103"
+    },
+    {
+      "business_id": "san-antonio-zoo",
+      "metro": "san-antonio",
+      "address": "3903 N St Mary's St",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.4637,
+      "lon": -98.4735,
+      "phone": "210-734-7184"
+    },
+    {
+      "business_id": "alamo-exhibit",
+      "metro": "san-antonio",
+      "address": "300 Alamo Plaza",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.4258,
+      "lon": -98.4852,
+      "phone": "210-225-1391"
+    },
+    {
+      "business_id": "six-flags-fiesta-texas",
+      "metro": "san-antonio",
+      "address": "17000 Interstate 10 W",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.5999,
+      "lon": -98.6097,
+      "phone": "210-697-5050"
+    },
+    {
+      "business_id": "starbucks",
+      "metro": "san-diego",
+      "address": "401 W Broadway",
+      "city": "San Diego",
+      "state": "CA",
+      "lat": 32.7157,
+      "lon": -117.1665,
+      "phone": "619-555-0110"
+    },
+    {
+      "business_id": "uss-midway-museum",
+      "metro": "san-diego",
+      "address": "910 N Harbor Dr",
+      "city": "San Diego",
+      "state": "CA",
+      "lat": 32.7137,
+      "lon": -117.1751,
+      "phone": "619-544-9600"
+    },
+    {
+      "business_id": "starbucks",
+      "metro": "norfolk",
+      "address": "201 E Main St",
+      "city": "Norfolk",
+      "state": "VA",
+      "lat": 36.8468,
+      "lon": -76.2906,
+      "phone": "757-555-0120"
+    },
+    {
+      "business_id": "nauticus-wisconsin",
+      "metro": "norfolk",
+      "address": "1 Waterside Dr",
+      "city": "Norfolk",
+      "state": "VA",
+      "lat": 36.8477,
+      "lon": -76.2951,
+      "phone": "757-664-1000"
+    }
+  ],
+  "listings": [
+    {
+      "business_id": "starbucks",
+      "year": 2023,
+      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
+      "time_window": "morning",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, all day at participating cafes",
+      "status": "active"
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2024,
+      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
+      "time_window": "morning",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, all day at participating cafes",
+      "status": "active"
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2025,
+      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
+      "time_window": "morning",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, all day at participating cafes",
+      "status": "active"
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2026,
+      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, military service members, and spouses",
+      "time_window": "morning",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2026 at participating locations",
+      "status": "active"
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2024,
+      "offer_summary": "Free buffet dinner for veterans and active-duty military at Military Appreciation Night",
+      "time_window": "evening",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "5:00 PM - close, dine-in only",
+      "status": "active"
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2025,
+      "offer_summary": "Free buffet dinner for veterans and active-duty military at Military Appreciation Night",
+      "time_window": "evening",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "5:00 PM - close, dine-in only",
+      "status": "active"
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2026,
+      "offer_summary": "Free buffet for veterans at Annual Military Appreciation Night (dine-in only)",
+      "time_window": "evening",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "Nov 11, 2026, 4:00 PM - close",
+      "status": "active"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2024,
+      "offer_summary": "Free haircut or free haircut card for veterans and active-duty military",
+      "time_window": "midday",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, salon hours",
+      "status": "active"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2025,
+      "offer_summary": "Free haircut or free haircut card for veterans and active-duty military",
+      "time_window": "midday",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, salon hours",
+      "status": "active"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2026,
+      "offer_summary": "Free haircut for veterans and active-duty military (or card redeemable through Dec 5)",
+      "time_window": "midday",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 2026",
+      "status": "active"
+    },
+    {
+      "business_id": "san-antonio-zoo",
+      "year": 2025,
+      "offer_summary": "Free admission for veterans and active-duty military during November Military Appreciation Month",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "All of November, 9:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "san-antonio-zoo",
+      "year": 2026,
+      "offer_summary": "Free standard admission for veterans and active-duty military; 50% off up to 4 guests",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "November 2026",
+      "status": "unverified"
+    },
+    {
+      "business_id": "alamo-exhibit",
+      "year": 2025,
+      "offer_summary": "Free admission to the Alamo Exhibit at Ralston Family Collections Center for veterans",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 9:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "alamo-exhibit",
+      "year": 2026,
+      "offer_summary": "Complimentary admission to the Alamo Exhibit for veterans and active-duty military",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 2026, 9:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "six-flags-fiesta-texas",
+      "year": 2026,
+      "offer_summary": "Free single-day admission for active-duty military and veterans on Military Appreciation Weekend",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Veterans Day weekend 2026",
+      "status": "unverified"
+    },
+    {
+      "business_id": "uss-midway-museum",
+      "year": 2024,
+      "offer_summary": "Free admission for veterans and active-duty service members with valid military ID",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "uss-midway-museum",
+      "year": 2025,
+      "offer_summary": "Free admission for veterans and active-duty service members with valid military ID",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "uss-midway-museum",
+      "year": 2026,
+      "offer_summary": "Free admission for veterans and active-duty military on Veterans Day",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 2026, 10:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "nauticus-wisconsin",
+      "year": 2025,
+      "offer_summary": "Free general admission for veterans and active-duty military aboard Battleship Wisconsin",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "status": "active"
+    },
+    {
+      "business_id": "nauticus-wisconsin",
+      "year": 2026,
+      "offer_summary": "Free general admission for veterans and active-duty military on Veterans Day",
+      "time_window": "all_day",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "Nov 11, 2026, 10:00 AM - 5:00 PM",
+      "status": "active"
+    }
+  ],
+  "evidence": [
+    {
+      "business_id": "starbucks",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Starbucks: Veterans, service members and spouses receive a free 12-oz hot or iced brewed coffee on Nov. 11, 2026."
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Golden Corral: Annual Military Appreciation Night on Nov. 11, 2026, offering Veterans a free buffet; dine-in only."
+    },
+    {
+      "business_id": "alamo-exhibit",
+      "year": 2026,
+      "source_type": "official_brand",
+      "source_name": "www.thealamo.org",
+      "evidence_url": "https://www.thealamo.org/veterans-day",
+      "excerpt": "Complimentary admission to the Alamo Exhibit for veterans and active-duty military on Veterans Day."
+    }
+  ],
+  "live_updates": [
+    {
+      "business_id": "starbucks",
+      "metro": "san-antonio",
+      "update_type": "open",
+      "wait_minutes": 5,
+      "note": "Fast morning line at downtown Houston St location.",
+      "reported_by": "seed_sim"
+    },
+    {
+      "business_id": "golden-corral",
+      "metro": "san-antonio",
+      "update_type": "wait_time",
+      "wait_minutes": 25,
+      "note": "Evening Military Appreciation buffet line building up.",
+      "reported_by": "seed_sim"
+    }
+  ]
+}

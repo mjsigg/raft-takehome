@@ -164,6 +164,7 @@ const (
 type SourceCandidate struct {
 	State         CandidateState    `json:"state"`
 	MissingFields []string          `json:"missing_fields,omitempty"`
+	ParseErrors   []string          `json:"parse_errors,omitempty"`
 	Error         string            `json:"error,omitempty"`
 	AlreadyInDB   bool              `json:"already_in_db,omitempty"`
 	DBMatch       DBMatch           `json:"db_match,omitempty"`
@@ -174,7 +175,10 @@ type SourceCandidate struct {
 	Judgment      *ai.OfferJudgment `json:"judgment,omitempty"`
 	Warning       string            `json:"warning,omitempty"` // shown to the reviewer; the offer still passes
 	Override      *deals.Override   `json:"human_override,omitempty"`
-	Overridable   bool              `json:"overridable,omitempty"` // a hint for the page; promotion checks again
+	// Resolution is what a second look found. It is a proposal: nothing above changes until a person accepts it.
+	Resolution     *ResolutionRecord `json:"resolution,omitempty"`
+	LinkedEvidence *LinkedEvidence   `json:"linked_evidence,omitempty"`
+	Overridable    bool              `json:"overridable,omitempty"` // a hint for the page; promotion checks again
 }
 
 // SourceOptions scopes a depth-1 follow-up run to a single merchant.
@@ -370,6 +374,11 @@ func supportedFields(listing ObservedListing, excerpt string) (ObservedListing, 
 			*f.value = nil
 		}
 	}
+	if listing.LocationScope != nil && isRedemptionMode(*listing.LocationScope) {
+		issues = append(issues, SourceIssue{Level: IssueField, Stage: StageNormalize, Code: IssueFieldUnstated,
+			Merchant: listing.ObservedMerchant, Field: "location_scope", Detail: fmt.Sprintf("%q is a redemption mode, not a location", *listing.LocationScope)})
+		listing.LocationScope = nil
+	}
 	if y := listing.Year; y != nil && (listing.StatedDates == nil || *y < 1000 || *y > 9999 ||
 		!strings.Contains(*listing.StatedDates, strconv.Itoa(*y))) {
 		remove("year", strconv.Itoa(*y))
@@ -385,12 +394,21 @@ func supportedFields(listing ObservedListing, excerpt string) (ObservedListing, 
 		if v == nil {
 			continue
 		}
-		parsed, err := time.Parse(time.DateOnly, *v)
-		if err != nil || listing.Year == nil || parsed.Year() != *listing.Year || listing.StatedDates == nil ||
+		parsed, ok := parseFlexibleDate(*v, listing.Year)
+		if !ok {
+			issues = append(issues, SourceIssue{Level: IssueField, Stage: StageNormalize, Code: IssueFieldUnstated,
+				Merchant: listing.ObservedMerchant, Field: f.name, Detail: fmt.Sprintf("%q is not a YYYY-MM-DD date", *v)})
+			*f.value = nil
+			continue
+		}
+		if listing.Year == nil || parsed.Year() != *listing.Year || listing.StatedDates == nil ||
 			!sourceDateStated(parsed, *listing.StatedDates) {
 			remove(f.name, *v)
 			*f.value = nil
+			continue
 		}
+		norm := parsed.Format(time.DateOnly)
+		*f.value = &norm
 	}
 	if listing.ValidFrom != nil && listing.ValidThrough != nil && *listing.ValidFrom > *listing.ValidThrough {
 		remove("valid_from", *listing.ValidFrom)
@@ -400,17 +418,32 @@ func supportedFields(listing ObservedListing, excerpt string) (ObservedListing, 
 	return listing, issues
 }
 
+func parseFlexibleDate(raw string, year *int) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if parsed, err := time.Parse(time.DateOnly, s); err == nil {
+		return parsed, true
+	}
+	if year == nil {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{"Jan 2", "Jan. 2", "January 2"} {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			return time.Date(*year, parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC), true
+		}
+	}
+	return time.Time{}, false
+}
+
 func sourceDateStated(date time.Time, text string) bool {
-	for _, format := range []string{time.DateOnly, "January 2", "Jan 2", "Jan. 2", "January 02", "2 January", "1/2/2006", "01/02/2006"} {
-		day := date.Format(format)
-		for start := 0; start < len(text); {
-			index := strings.Index(strings.ToLower(text[start:]), strings.ToLower(day))
+	containsToken := func(needle string) bool {
+		lowerText, lowerNeedle := strings.ToLower(text), strings.ToLower(needle)
+		for start := 0; start < len(lowerText); {
+			index := strings.Index(lowerText[start:], lowerNeedle)
 			if index < 0 {
-				break
+				return false
 			}
 			begin := start + index
-			end := begin + len(day)
-			// Match complete day numbers, including when a date starts with a numeric month.
+			end := begin + len(lowerNeedle)
 			left := begin == 0 || text[begin-1] < '0' || text[begin-1] > '9'
 			right := end == len(text) || text[end] < '0' || text[end] > '9'
 			if left && right {
@@ -418,6 +451,20 @@ func sourceDateStated(date time.Time, text string) bool {
 			}
 			start = end
 		}
+		return false
+	}
+	for _, format := range []string{time.DateOnly, "January 2", "Jan 2", "Jan. 2", "January 02", "2 January", "1/2/2006", "01/02/2006"} {
+		if containsToken(date.Format(format)) {
+			return true
+		}
+	}
+	// Shorthand ranges like "Nov. 10 and 11" or "from Nov. 8 through 11" state the month once and
+	// follow it with a standalone day number.
+	lower := strings.ToLower(text)
+	hasMonth := strings.Contains(lower, strings.ToLower(date.Format("January"))) ||
+		strings.Contains(lower, strings.ToLower(date.Format("Jan")))
+	if hasMonth && containsToken(strconv.Itoa(date.Day())) {
+		return true
 	}
 	return false
 }

@@ -108,8 +108,16 @@ type IngestConfig struct {
 	ChunkConcurrency       int `yaml:"chunk_concurrency" json:"chunk_concurrency"`
 	MaxChunks              int `yaml:"max_chunks" json:"max_chunks"`
 
+	Resolve  ResolveConfig  `yaml:"resolve" json:"resolve"`
 	Fetch    FetchConfig    `yaml:"fetch" json:"fetch"`
 	Overpass OverpassConfig `yaml:"overpass" json:"overpass"`
+}
+
+// ResolveConfig bounds one "Resolve with AI" request.
+type ResolveConfig struct {
+	MaxOffers      int `yaml:"max_offers" json:"max_offers"`
+	Concurrency    int `yaml:"concurrency" json:"concurrency"`
+	LinkedMaxChars int `yaml:"linked_max_chars" json:"linked_max_chars"`
 }
 
 // FetchConfig bounds outbound public page fetches.
@@ -260,6 +268,9 @@ func Load(path, overlayPath string) (Config, error) {
 		"recent_documents":          cfg.Ingest.RecentDocuments,
 		"chunk_concurrency":         cfg.Ingest.ChunkConcurrency,
 		"max_chunks":                cfg.Ingest.MaxChunks,
+		"resolve.max_offers":        cfg.Ingest.Resolve.MaxOffers,
+		"resolve.concurrency":       cfg.Ingest.Resolve.Concurrency,
+		"resolve.linked_max_chars":  cfg.Ingest.Resolve.LinkedMaxChars,
 	} {
 		if value < 1 {
 			return Config{}, fmt.Errorf("config.Load: ingest.%s must be >= 1, got %d", name, value)

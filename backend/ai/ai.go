@@ -54,6 +54,38 @@ type OfferJudge interface {
 	JudgeOffer(ctx context.Context, offer OfferClaim) (OfferJudgment, error)
 }
 
+// EditJudge is the System 1 confidence check on a proposed resolution's edits.
+type EditJudge interface {
+	JudgeResolution(ctx context.Context, claim ResolutionClaim) (ResolutionJudgment, error)
+}
+
+// ResolutionClaim is a proposed set of edits to an offer, alongside the problem it tried to fix
+// and the source blocks cited for each edit.
+type ResolutionClaim struct {
+	Merchant   string      `json:"merchant"`
+	Offer      string      `json:"offer"`
+	Problem    string      `json:"problem"`
+	Assessment string      `json:"assessment"`
+	Edits      []EditClaim `json:"edits"`
+	Original   string      `json:"original_evidence"`
+}
+
+// EditClaim is one proposed field change and the block text cited to justify it.
+type EditClaim struct {
+	Field   string   `json:"field"`
+	Old     string   `json:"old"`
+	New     string   `json:"new"`
+	Sources []string `json:"sources"`
+}
+
+// ResolutionJudgment holds calibrated Jev probabilities (0..1) on a proposed resolution.
+type ResolutionJudgment struct {
+	EditsSupported float64 `json:"edits_supported"`
+	SameOffer      float64 `json:"same_offer"`
+	FixesProblem   float64 `json:"fixes_problem"`
+	Confidence     float64 `json:"confidence"` // min of the three scores
+}
+
 // OfferClaim is what an extraction says, beside the page text it rests on.
 type OfferClaim struct {
 	Merchant string `json:"merchant"`

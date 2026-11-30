@@ -281,6 +281,10 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		Username:             cfg.App.Username,
 		Judge:                aiSvc.OfferJudge,
 		Gates:                ai.OfferGates{Hold: cfg.AI.OfferGate, SupportWarn: cfg.AI.OfferGate, SupportHold: cfg.AI.SupportHold},
+		ResolveOffersMax:     cfg.Ingest.Resolve.MaxOffers,
+	}
+	if aiSvc.Extractor != nil {
+		intakeSettings.Resolver = aiSvc.Extractor.WithModel(cfg.AI.ClaudeModel)
 	}
 	registerSourceIntake(mux, pool, aiSvc.SourceGate, extractor, aiSvc.MaxInputBytes, intakeSettings)
 

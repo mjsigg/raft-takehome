@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -64,6 +65,7 @@ type PromotedDeal struct {
 	Location         *deals.Location `json:"location,omitempty"`
 	Listing          deals.Listing   `json:"listing"`
 	Evidence         deals.Evidence  `json:"evidence"`
+	LinkedEvidence   *LinkedEvidence `json:"linked_evidence,omitempty"`
 	Promotion        PromotionRecord `json:"promotion"`
 
 	anotherOffer bool
@@ -258,6 +260,7 @@ func buildDeal(doc SourceDocument, candidate SourceCandidate, offer Promotable, 
 		Location:         location,
 		Listing:          listing,
 		Evidence:         evidence,
+		LinkedEvidence:   candidate.LinkedEvidence,
 		Promotion:        record,
 		anotherOffer:     in.AnotherOffer,
 	}, nil
@@ -396,6 +399,35 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 		return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal upsert evidence: %w", err)
 	}
 	bundle.Evidence.ID = evidenceID
+
+	// Save linked-page evidence alongside the primary page evidence when a resolved offer rests on both.
+	if bundle.LinkedEvidence != nil && strings.TrimSpace(bundle.LinkedEvidence.URL) != "" && strings.TrimSpace(bundle.LinkedEvidence.Excerpt) != "" {
+		linkedName := strings.TrimSpace(bundle.LinkedEvidence.URL)
+		if parsed, uErr := url.Parse(linkedName); uErr == nil && parsed.Host != "" {
+			linkedName = parsed.Host
+		}
+		linkedPayload, _ := json.Marshal(struct {
+			SourceDocumentID string `json:"source_document_id"`
+			CandidateIndex   int    `json:"candidate_index"`
+			Kind             string `json:"kind"`
+		}{bundle.SourceDocumentID, bundle.CandidateIndex, "linked_resolution_evidence"})
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO source_evidence (
+				deal_listing_id, source_type, source_name, evidence_url, excerpt, raw_payload, observed_at
+			)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7)
+			ON CONFLICT (deal_listing_id, source_type, source_name) DO UPDATE SET
+				evidence_url = EXCLUDED.evidence_url,
+				excerpt      = EXCLUDED.excerpt,
+				raw_payload  = EXCLUDED.raw_payload,
+				observed_at  = EXCLUDED.observed_at`,
+			bundle.Listing.ID, deals.SourceOfficialBrand, linkedName,
+			strings.TrimSpace(bundle.LinkedEvidence.URL), strings.TrimSpace(bundle.LinkedEvidence.Excerpt),
+			string(linkedPayload), bundle.Evidence.ObservedAt,
+		); err != nil {
+			return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal upsert linked evidence: %w", err)
+		}
+	}
 
 	// Mark the promoted candidate as resolved/complete in source_documents so fixed errors
 	// leave the error bucket permanently.

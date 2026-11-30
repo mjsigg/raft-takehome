@@ -249,6 +249,37 @@ func (j *JevClient) JudgeOffer(ctx context.Context, offer OfferClaim) (OfferJudg
 	return out, nil
 }
 
+// JudgeResolution scores a proposed set of edits against its cited source blocks and original evidence.
+func (j *JevClient) JudgeResolution(ctx context.Context, claim ResolutionClaim) (ResolutionJudgment, error) {
+	const op = "ai.JevClient.JudgeResolution"
+	decoded, err := j.sendSystemOne(ctx, op, jevSystemOneRequest{
+		Model: j.model,
+		State: claim,
+		Questions: map[string]jevQuestion{
+			"edits_supported": {Type: "noul", Instructions: "Does each edit's sources explicitly state its new value for that field, without guessing or adding unstated claims?"},
+			"same_offer":      {Type: "noul", Instructions: "Do the edits keep the same business and same benefit as original_evidence, rather than swapping in a different offer or a year-round discount?"},
+			"fixes_problem":   {Type: "noul", Instructions: "With these edits applied, is this a legitimate Veterans Day benefit that resolves the stated problem?"},
+		},
+	})
+	if err != nil {
+		return ResolutionJudgment{}, err
+	}
+	var out ResolutionJudgment
+	for key, score := range map[string]*float64{
+		"edits_supported": &out.EditsSupported,
+		"same_offer":      &out.SameOffer,
+		"fixes_problem":   &out.FixesProblem,
+	} {
+		answer, ok := decoded.Answers[key]
+		if !ok || answer.Noul < 0 || answer.Noul > 1 {
+			return ResolutionJudgment{}, fmt.Errorf("%s: no valid answer for %s: %w", op, key, ErrInvalidResponse)
+		}
+		*score = answer.Noul
+	}
+	out.Confidence = min(out.EditsSupported, min(out.SameOffer, out.FixesProblem))
+	return out, nil
+}
+
 func (j *JevClient) sendSystemOne(ctx context.Context, op string, payload jevSystemOneRequest) (jevSystemOneResponse, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {

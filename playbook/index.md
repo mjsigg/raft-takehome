@@ -27,7 +27,7 @@ Follows the global playbook format (`~/workspace/first-mate/playbook/index.md`):
 - [decisions.md](architecture/decisions.md) — Current architecture, pipeline rules, config and access decisions, and what is built versus not built for Veterans Day Planner & Navigator. (`architecture`, `pipeline`, `go`, `react`, `postgres`, `jev`, `claude`, `config`)
 
 ### Design
-- [resolve-with-ai.md](design/resolve-with-ai.md) — Agreed design for the "Resolve with AI" button (second pass plus child check). Open before building it. (`resolver`, `second-pass`, `sonnet`, `child-link`, `parse`)
+- [resolve-with-ai.md](design/resolve-with-ai.md) — "Resolve with AI" (second pass plus child check): design, what is built, and trial results. Open before changing it. (`resolver`, `second-pass`, `sonnet`, `child-link`, `parse`)
 
 ### Operations
 - [local-runs.md](ops/local-runs.md) — How to start, rebuild, test, inspect, and stop the app locally with Docker. Open before running or rebuilding anything. (`docker`, `compose`, `make`, `ports`, `testing`)

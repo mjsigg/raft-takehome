@@ -36,7 +36,7 @@ Extract every explicit offer in this text (up to 25) into the enforced JSON sche
 Cite block IDs instead of quoting. merchant_blocks name the business and offer_blocks state the benefit; neither may be empty. detail_blocks state dates, eligibility, ID, or location found elsewhere. Cite only the blocks needed.
 Copy observed_merchant exactly as a merchant block writes it. Copy stated_dates, id_proof, and location_scope as exact substrings of one cited block.
 location_scope says where the offer is honored: a named place, or wording such as "any location" or "participating locations". How it is redeemed (dine-in, in-store, online) is not a location.
-Set year, valid_from, and valid_through ONLY when a cited block states them, otherwise use null.`
+Set year (integer), valid_from (YYYY-MM-DD), and valid_through (YYYY-MM-DD) ONLY when a cited block states both the date and year (e.g. stated_dates: "Nov. 10 and 11" with year 2026 -> valid_from: "2026-11-10", valid_through: "2026-11-11"). Missing dates are fine — use null.`
 
 // errMalformedOffer is an offer that does not have our shape, so there is nothing to review.
 var errMalformedOffer = errors.New("malformed offer")
@@ -274,6 +274,13 @@ func extractCitedCandidates(ctx context.Context, extractor SourceExtractor, page
 			Evidence: deals.Evidence{SourceType: deals.SourceAtypicalTip, SourceName: doc.Publisher,
 				EvidenceURL: doc.CanonicalURL, Excerpt: offer.excerpt, ObservedAt: time.Now().UTC()}}
 		c.State, c.MissingFields = computeCandidateState(offer.listing)
+		for _, iss := range offer.issues {
+			if iss.Field != "" {
+				c.ParseErrors = append(c.ParseErrors, fmt.Sprintf("%s: %s", iss.Field, iss.Detail))
+			} else if iss.Detail != "" {
+				c.ParseErrors = append(c.ParseErrors, iss.Detail)
+			}
+		}
 		if opts.Depth == 0 {
 			c.DetailURL = offerLink(offer, page, doc.CanonicalURL)
 		}

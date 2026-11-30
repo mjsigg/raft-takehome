@@ -27,6 +27,8 @@ const (
 	RouteListSourceDocuments    Route = "GET /api/source-documents"
 	RouteSubmitSourceDocument   Route = "POST /api/source-documents"
 	RoutePromoteSourceCandidate Route = "POST /api/source-documents/{id}/promote"
+	RouteResolveSourceOffers    Route = "POST /api/source-documents/{id}/resolve"
+	RouteAcceptResolution       Route = "POST /api/source-documents/{id}/resolve/accept"
 	RouteDiscoverSources        Route = "POST /api/sources/discover"
 	RouteScanAreaBusinesses     Route = "POST /api/sources/scan-area"
 )

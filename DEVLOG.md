@@ -2,18 +2,18 @@
 
 ## 2026-11-30 — Pick Up Here
 
-Branch `source-run-lifecycle`, not pushed. Last commit `561765c` (includes the `gcp-hosting` merge). GitHub still has only the early docs.
+Branch `source-run-lifecycle`, not pushed. Last commit `78e6a40` (the former working tree). GitHub still has only the early docs.
 
 ### Do first
-1. **Commit the working tree** (asked; Michael has not answered). It holds: an override covers one run only, offer counts that add up, block coverage, and this bookmark. All tests passed on 2026-11-29; rerun `make test`.
-2. **Build "Resolve with AI"** once Michael says go. Design: [resolve-with-ai.md](playbook/design/resolve-with-ai.md).
+1. **Wrap up for submission & deploy:** seed data (so fresh `docker compose up --build` is populated), map pins / unplaced deals, multi-year reliability view, push, clean Compose check, and deploy.
+2. **"Resolve with AI" is built, tested, and verified live on `8091`:** edits-only + assessment flow (`source_resolve.go`), Jev `EditJudge` confidence scoring (`ai/jev.go`), `POST /api/source-documents/{id}/resolve` & `/resolve/accept`, linked-page evidence saved at promotion (`promote.go`), inline reconciliation panel with **Resolve with AI** / **Resolve all flagged** (cap 20) / **Accept & Apply Diff** (`source-intake.tsx`), higher concurrency + 4-slot UI auto-queue, decoupled tab disconnects (`context.WithoutCancel`), shared Pass 1/Pass 2 field parsers (`isRedemptionMode`, `parseFlexibleDate`), and per-entry `parse_errors`. Auto-resolve skipped on purpose; a human always accepts and promotes. Details: [resolve-with-ai.md](playbook/design/resolve-with-ai.md).
 
 ### How it works now
 Page -> numbered blocks (`source_blocks.go`) -> Claude cites block IDs (`source_citations.go`) -> Go parses (`ParseCitedOffer`) -> Jev judges each offer (`source_judge.go`) -> a person promotes (`promotable.go`: `GroundedOffer` or `HumanOverride`). The quotes path is deleted. Details and measurements are in the next section, oldest first; its "Verified", "Not verified", and "Environment notes" predate this work.
 
 ### Test it
 Run operations: [local-runs.md](playbook/ops/local-runs.md).
-- **App with keys:** http://localhost:8091, Compose project `raft-test`, Postgres on 5546. It runs the **uncommitted** code. Rebuild: `make up-ai COMPOSE_PROJECT_NAME=raft-test APP_PORT=8091 POSTGRES_PORT=5546`. Check that no run is active first; a rebuild or page reload interrupts child checks.
+- **App with keys:** http://localhost:8091, Compose project `raft-test`, Postgres on 5546. It runs commit `78e6a40`'s code (before Resolve with AI). Rebuild: `make up-ai COMPOSE_PROJECT_NAME=raft-test APP_PORT=8091 POSTGRES_PORT=5546`. Check that no run is active first; a rebuild or page reload interrupts child checks.
 - `make test`; `make answer-key RUNS=1` (calls Claude and Jev). Database tests need `RAFT_SOURCE_TEST_DATABASE_URL` pointing at a throwaway Postgres.
 - Reviewer path: `docker compose up --build` on a fresh clone (verified with no keys; the database starts empty).
 
@@ -33,7 +33,7 @@ example.com is blocked and asks for an override reason; page override and offer 
 - Overpass categories: `shop=bakery` and `shop=coffee` become retail, hotels become attractions, unknown becomes food.
 
 ### Waiting on Michael
-- Commit, and go on "Resolve with AI" (cap of 20 per request?).
+- "Resolve with AI": review the trial, and the decision above. Cap of 20 is confirmed.
 - Review the answer-key labels in `backend/ingest/testdata/answer-key/key.json`; Claude wrote them.
 - Categories: are the four right, with a secondary label (OSM tag words, one tag -> category table) on the business?
 - Year-round discounts stay held on purpose, for the override demo.

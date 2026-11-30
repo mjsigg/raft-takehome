@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 const SOURCE_ENDPOINT = '/api/source-documents';
 
@@ -17,6 +17,56 @@ type SourceOutcome = keyof typeof OUTCOME_LABELS;
 type StageState = 'ok' | 'warn' | 'fail' | 'skip' | 'running' | 'review';
 type StageKey = 'verify_url' | 'extract' | 'verify_content' | 'normalize' | 'promote';
 
+type SourceBlock = {
+  url: string;
+  text: string;
+};
+
+type SourcedChange = {
+  field: string;
+  old: string;
+  new: string;
+  sources: SourceBlock[];
+};
+
+type ConflictSide = {
+  value: string;
+  sources: SourceBlock[];
+};
+
+type ResolveConflict = {
+  field: string;
+  page: ConflictSide;
+  linked: ConflictSide;
+};
+
+type ResolutionJudgment = {
+  edits_supported: number;
+  same_offer: number;
+  fixes_problem: number;
+  confidence: number;
+};
+
+type LinkedEvidence = {
+  url: string;
+  excerpt: string;
+};
+
+type ResolutionRecord = {
+  verdict: 'fixed' | 'pages_disagree' | 'not_an_offer' | 'cannot_tell';
+  assessment?: string;
+  reason?: string;
+  excerpt?: string;
+  linked?: LinkedEvidence;
+  changes?: SourcedChange[];
+  dropped?: string[];
+  still_doubted?: string;
+  warning?: string;
+  edit_judgment?: ResolutionJudgment;
+  conflicts?: ResolveConflict[];
+  at: string;
+};
+
 type SourceCandidate = {
   state?: 'complete' | 'incomplete' | 'error';
   missing_fields?: string[];
@@ -25,6 +75,9 @@ type SourceCandidate = {
   overridable?: boolean;
   already_in_db?: boolean;
   db_match?: 'saved' | 'possible';
+  human_override?: { reason: string; username: string; at: string; problem: string };
+  resolution?: ResolutionRecord;
+  linked_evidence?: LinkedEvidence;
   listing: {
     observed_merchant: string;
     offer_summary: string;
@@ -139,6 +192,7 @@ type StageEvent = {
 };
 
 type IntakeRun =
+  | { key: string; status: 'queued'; submittedURL: string; parentID?: string }
   | {
       key: string;
       status: 'running';
@@ -503,7 +557,13 @@ function CompareCandidateCard({
   externalPromoted,
   onToggleSelect,
   onPromoted,
-  onDeepCheck,
+  canResolve,
+  resolving,
+  resolveError,
+  resolution,
+  accepting,
+  onResolve,
+  onAccept,
 }: {
   docID: string;
   index: number;
@@ -514,7 +574,13 @@ function CompareCandidateCard({
   externalPromoted: boolean;
   onToggleSelect: () => void;
   onPromoted: () => void;
-  onDeepCheck: (detailURL: string, merchant: string) => void;
+  canResolve: boolean;
+  resolving: boolean;
+  resolveError: string;
+  resolution?: ResolutionRecord;
+  accepting: boolean;
+  onResolve: () => void;
+  onAccept: () => void;
 }) {
   const [businessName, setBusinessName] = useState(candidate.listing.observed_merchant);
   const [offerSummary, setOfferSummary] = useState(candidate.listing.offer_summary);
@@ -529,54 +595,26 @@ function CompareCandidateCard({
   const [errorMsg, setErrorMsg] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const username = useContext(UsernameContext);
-  const [childBusy, setChildBusy] = useState(false);
-  const [childError, setChildError] = useState('');
-  const [childDoc, setChildDoc] = useState<SourceDocument | null>(null);
 
-  async function runInlineChildCheck() {
-    if (!candidate.detail_url || childBusy) return;
-    setChildBusy(true);
-    setChildError('');
-    try {
-      const res = await fetch(SOURCE_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: candidate.detail_url,
-          focus_merchant: businessName,
-          depth: 1,
-          parent_id: docID,
-        }),
-      });
-      if (!res.ok) {
-        const problem: { error?: string } = await res.json().catch(() => ({}));
-        setChildError(problem.error || `Child check failed (HTTP ${res.status})`);
-        return;
-      }
-      const parsed = parseSourceDocument(await res.json());
-      if (!parsed.ok) {
-        setChildError(parsed.error);
-        return;
-      }
-      setChildDoc(parsed.value);
-      // Auto-fill any blank parent fields from the first valid child candidate.
-      const best = parsed.value.candidates.find(c => c.state !== 'error') ?? parsed.value.candidates[0];
-      if (best) {
-        if (!hoursNote && best.listing.stated_dates) setHoursNote(best.listing.stated_dates);
-        if (idRequired === 'none_stated') {
-          const inferred = inferDefaultIDProof(best.listing.requires_id, best.listing.id_proof);
-          if (inferred !== 'none_stated') setIDRequired(inferred);
-        }
-        if (best.listing.year) setYear(best.listing.year);
-        if (best.listing.scope) setScope(best.listing.scope);
-        if (best.listing.category) setCategory(best.listing.category);
-      }
-    } catch {
-      setChildError('Network error running child page check.');
-    } finally {
-      setChildBusy(false);
-    }
-  }
+  useEffect(() => {
+    setBusinessName(candidate.listing.observed_merchant);
+    setOfferSummary(candidate.listing.offer_summary);
+    setHoursNote(candidate.listing.stated_dates ?? '');
+    setIDRequired(inferDefaultIDProof(candidate.listing.requires_id, candidate.listing.id_proof));
+    setScope(candidate.listing.scope ?? defaultScope);
+    setCategory(candidate.listing.category ?? 'food_drink');
+    setYear(candidate.listing.year ?? 2026);
+  }, [
+    candidate.listing.observed_merchant,
+    candidate.listing.offer_summary,
+    candidate.listing.stated_dates,
+    candidate.listing.requires_id,
+    candidate.listing.id_proof,
+    candidate.listing.scope,
+    candidate.listing.category,
+    candidate.listing.year,
+    defaultScope,
+  ]);
 
   useEffect(() => {
     if (externalPromoted && status !== 'saved') {
@@ -689,6 +727,17 @@ function CompareCandidateCard({
             </a>
           </div>
           <blockquote className="tui-excerpt">&ldquo;{candidate.evidence.excerpt}&rdquo;</blockquote>
+          {candidate.linked_evidence && (
+            <div className="tui-linked-evidence">
+              <div className="tui-col-label">
+                Linked page evidence ·{' '}
+                <a href={candidate.linked_evidence.url} target="_blank" rel="noopener noreferrer" className="tui-inline-link">
+                  open linked page ↗
+                </a>
+              </div>
+              <blockquote className="tui-excerpt">&ldquo;{candidate.linked_evidence.excerpt}&rdquo;</blockquote>
+            </div>
+          )}
         </div>
         <div className="tui-compare-col">
           <div className="tui-col-label">Extracted contract (click any value to edit)</div>
@@ -760,15 +809,14 @@ function CompareCandidateCard({
           </label>
         </div>
         <div className="tui-promote-actions">
-          {candidate.detail_url && (
+          {canResolve && status !== 'saved' && (
             <button
               type="button"
               className="tui-chip"
-              disabled={busy || childBusy}
-              title={candidate.detail_url}
-              onClick={() => void runInlineChildCheck()}
+              disabled={busy || resolving || accepting || locked}
+              onClick={onResolve}
             >
-              {childBusy ? 'Checking child…' : childDoc ? 'Re-check child ↻' : 'Deep-check child →'}
+              {resolving ? 'Resolving…' : resolution ? 'Re-resolve with AI ↻' : 'Resolve with AI'}
             </button>
           )}
           {status !== 'saved' && (
@@ -799,84 +847,118 @@ function CompareCandidateCard({
         </div>
       </div>
       {status === 'error' && <p className="tui-err-line">{errorMsg}</p>}
-      {childError && <p className="tui-err-line">Child check: {childError}</p>}
-      {childDoc && (() => {
-        const bestChild = childDoc.candidates.find(c => c.state !== 'error') ?? childDoc.candidates[0];
-        return (
-          <details className="tui-child-review" open>
-            <summary className="tui-run-summary">
-              <span className="tui-arrow" aria-hidden="true" />
-              <strong className="tui-verb">Child verification · {childDoc.publisher}</strong>
-              <span className="tui-stage-summary">
-                {bestChild
-                  ? `${childDoc.candidates.length} offer(s) · ${childDoc.gate_provider || 'checked'}`
-                  : `${OUTCOME_LABELS[childDoc.outcome]}${childDoc.last_error ? ` · ${childDoc.last_error}` : ''}`}
+      {resolveError && <p className="tui-err-line">Resolve: {resolveError}</p>}
+      {resolution && (
+        <div className={`tui-resolve-box tui-resolve-box--${resolution.verdict}`}>
+          <div className="tui-resolve-head">
+            <strong className="tui-verb">
+              {resolution.verdict === 'fixed' && (resolution.changes?.length ?? 0) > 0
+                ? 'AI Reconciliation · Proposed Fix'
+                : resolution.verdict === 'fixed'
+                  ? 'AI Reconciliation · No changes needed'
+                  : resolution.verdict === 'pages_disagree'
+                    ? 'AI Reconciliation · Pages disagree'
+                    : resolution.verdict === 'not_an_offer'
+                      ? 'AI Reconciliation · Not a Veterans Day offer'
+                      : 'AI Reconciliation · Cannot tell'}
+            </strong>
+            {resolution.edit_judgment && (
+              <span
+                className={`tui-resolve-conf${resolution.edit_judgment.confidence >= 0.85 ? ' tui-resolve-conf--high' : ' tui-resolve-conf--low'}`}
+                title={`Jev edit scores — supported: ${Math.round(resolution.edit_judgment.edits_supported * 100)}%, same offer: ${Math.round(resolution.edit_judgment.same_offer * 100)}%, fixes problem: ${Math.round(resolution.edit_judgment.fixes_problem * 100)}%`}
+              >
+                Jev {Math.round(resolution.edit_judgment.confidence * 100)}% confidence
               </span>
-              <span className={`tui-mark tui-mark-${bestChild ? 'ok' : 'warn'}`}>{bestChild ? '✓' : '!'}</span>
-            </summary>
-            <div className="tui-child-body">
-              <div className="tui-col-label">
-                Child page ·{' '}
-                <a href={childDoc.canonical_url} target="_blank" rel="noopener noreferrer" className="tui-inline-link">
-                  {childDoc.canonical_url} ↗
-                </a>
-                {' · '}
-                <button
-                  type="button"
-                  className="tui-link-btn"
-                  onClick={() => onDeepCheck(childDoc.canonical_url, businessName)}
-                >
-                  Open full run
-                </button>
-              </div>
-              {bestChild ? (
-                <>
-                  <blockquote className="tui-excerpt">&ldquo;{bestChild.evidence.excerpt}&rdquo;</blockquote>
-                  <dl className="tui-kv">
-                    <dt>child offer</dt><dd>{bestChild.listing.offer_summary}</dd>
-                    <dt>child dates</dt><dd>{bestChild.listing.stated_dates || 'not stated'}</dd>
-                    <dt>child proof</dt><dd>{bestChild.listing.id_proof || 'not stated'}</dd>
-                  </dl>
-                  <button
-                    type="button"
-                    className="tui-bar-btn"
-                    disabled={locked}
-                    onClick={() => {
-                      if (bestChild.listing.offer_summary) setOfferSummary(bestChild.listing.offer_summary);
-                      if (bestChild.listing.stated_dates) setHoursNote(bestChild.listing.stated_dates);
-                      if (bestChild.listing.year) setYear(bestChild.listing.year);
-                      if (bestChild.listing.scope) setScope(bestChild.listing.scope);
-                      if (bestChild.listing.category) setCategory(bestChild.listing.category);
-                      setIDRequired(inferDefaultIDProof(bestChild.listing.requires_id, bestChild.listing.id_proof));
-                    }}
-                  >
-                    Use child offer &amp; fields ↑
-                  </button>
-                </>
-              ) : (
-                <p className="tui-dim">
-                  No additional offer extracted from child page ({OUTCOME_LABELS[childDoc.outcome]}
-                  {childDoc.last_error ? `: ${childDoc.last_error}` : ''}).
-                </p>
-              )}
+            )}
+          </div>
+          {(resolution.assessment || resolution.reason) && (
+            <p className="tui-resolve-assessment">{resolution.assessment || resolution.reason}</p>
+          )}
+          {resolution.verdict === 'fixed' && (resolution.changes?.length ?? 0) > 0 && (
+            <div className="tui-resolve-diffs">
+              {resolution.changes!.map(ch => (
+                <div key={ch.field} className="tui-resolve-diff-row">
+                  <div className="tui-resolve-diff-line">
+                    <span className="tui-col-label">{ch.field}</span>
+                    <span className="tui-diff-old">{ch.old || '(empty)'}</span>
+                    <span className="tui-dim">→</span>
+                    <span className="tui-diff-new">{ch.new}</span>
+                  </div>
+                  {ch.sources.map((src, sIdx) => (
+                    <div key={sIdx} className="tui-resolve-src">
+                      <span className="tui-dim">&ldquo;{src.text}&rdquo;</span>{' '}
+                      <a href={src.url} target="_blank" rel="noopener noreferrer" className="tui-inline-link">source ↗</a>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
-          </details>
-        );
-      })()}
+          )}
+          {resolution.verdict === 'pages_disagree' && (resolution.conflicts?.length ?? 0) > 0 && (
+            <div className="tui-resolve-diffs">
+              {resolution.conflicts!.map(cf => (
+                <div key={cf.field} className="tui-resolve-diff-row">
+                  <div className="tui-resolve-diff-line">
+                    <span className="tui-col-label">{cf.field}</span>
+                    <span><strong>Page:</strong> {cf.page.value}</span>
+                    <span className="tui-dim">vs.</span>
+                    <span><strong>Linked:</strong> {cf.linked.value}</span>
+                  </div>
+                  {cf.page.sources[0] && (
+                    <div className="tui-resolve-src">
+                      <span className="tui-dim">Page: &ldquo;{cf.page.sources[0].text}&rdquo;</span>
+                    </div>
+                  )}
+                  {cf.linked.sources[0] && (
+                    <div className="tui-resolve-src">
+                      <span className="tui-dim">Linked: &ldquo;{cf.linked.sources[0].text}&rdquo;</span>{' '}
+                      <a href={cf.linked.sources[0].url} target="_blank" rel="noopener noreferrer" className="tui-inline-link">open ↗</a>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {resolution.dropped && resolution.dropped.length > 0 && (
+            <p className="tui-dim">Dropped uncited edits: {resolution.dropped.join(', ')}</p>
+          )}
+          {resolution.still_doubted && (
+            <p className="tui-warn-line">! Still doubted by Jev: {resolution.still_doubted} (will still need an override reason)</p>
+          )}
+          {!resolution.still_doubted && resolution.warning && (
+            <p className="tui-warn-line">! {resolution.warning}</p>
+          )}
+          {resolution.verdict === 'fixed' && (resolution.changes?.length ?? 0) > 0 && status !== 'saved' && (
+            <div className="tui-resolve-actions">
+              <button
+                type="button"
+                className="tui-bar-btn"
+                disabled={busy || resolving || accepting || locked}
+                onClick={onAccept}
+              >
+                {accepting ? 'Applying…' : 'Accept & Apply Diff'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function canResolveCandidate(c: SourceCandidate): boolean {
+  return !c.human_override && Boolean(c.error || c.warning || (c.missing_fields && c.missing_fields.length > 0));
 }
 
 function PromoteCandidateList({
   doc,
   busy,
-  onDeepCheck,
   onChanged,
 }: {
   doc: SourceDocument;
   busy: boolean;
   onChanged: (docID: string) => void;
-  onDeepCheck: (detailURL: string, merchant: string) => void;
+  onDeepCheck?: (detailURL: string, merchant: string) => void;
 }) {
   const defaultScope: (typeof SCOPES)[number] = doc.gate_kind === 'roundup' ? 'national_franchise' : 'local';
   const [filter, setFilter] = useState<'pending' | 'ready' | 'review' | 'in_db'>('pending');
@@ -893,12 +975,17 @@ function PromoteCandidateList({
   const reviewNewIndices = doc.candidates
     .map((c, idx) => (!promoted.has(idx) && c.state === 'error' ? idx : -1))
     .filter(idx => idx >= 0);
+  const resolvableReviewIndices = reviewNewIndices.filter(idx => canResolveCandidate(doc.candidates[idx]));
 
   const [selected, setSelected] = useState<Set<number>>(() => new Set(readyNewIndices));
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState('');
   const [bulkError, setBulkError] = useState('');
   const [addedOffers, setAddedOffers] = useState<Set<number>>(new Set());
+  const [resolving, setResolving] = useState<Set<number>>(new Set());
+  const [resolveErrors, setResolveErrors] = useState<Record<number, string>>({});
+  const [liveResolutions, setLiveResolutions] = useState<Record<number, ResolutionRecord>>({});
+  const [acceptingIdx, setAcceptingIdx] = useState<number | null>(null);
 
   useEffect(() => {
     const existing = new Set(
@@ -913,7 +1000,120 @@ function PromoteCandidateList({
     setSelected(new Set(freshReady));
     setBulkProgress('');
     setBulkError('');
+    setResolving(new Set());
+    setResolveErrors({});
+    setLiveResolutions({});
+    setAcceptingIdx(null);
   }, [doc.id, doc.candidates.length]);
+
+  async function resolveOffers(indices: number[]) {
+    const batch = indices.slice(0, 20);
+    if (batch.length === 0 || resolving.size > 0) return;
+    setBulkError('');
+    setResolving(new Set(batch));
+    setResolveErrors(prev => {
+      const next = { ...prev };
+      for (const i of batch) delete next[i];
+      return next;
+    });
+    try {
+      const res = await fetch(`${SOURCE_ENDPOINT}/${encodeURIComponent(doc.id)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ content_hash: doc.content_hash ?? '', candidates: batch }),
+      });
+      if (!res.ok) {
+        const problem: { error?: string } = await res.json().catch(() => ({}));
+        const msg = problem.error || `Resolve failed (HTTP ${res.status})`;
+        if (batch.length === 1) {
+          setResolveErrors(prev => ({ ...prev, [batch[0]]: msg }));
+        } else {
+          setBulkError(msg);
+        }
+        return;
+      }
+      if (!res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          const dataLine = frame.split('\n').find(line => line.startsWith('data:'));
+          if (!dataLine) continue;
+          try {
+            const ev = JSON.parse(dataLine.slice(5).trim()) as {
+              index: number;
+              state: StageState;
+              error?: string;
+              resolution?: ResolutionRecord;
+            };
+            if (ev.index === -1) {
+              if (ev.state === 'fail' && ev.error) setBulkError(ev.error);
+              continue;
+            }
+            if (ev.state === 'running') {
+              setResolving(prev => new Set(prev).add(ev.index));
+            } else {
+              setResolving(prev => {
+                const next = new Set(prev);
+                next.delete(ev.index);
+                return next;
+              });
+              if (ev.state === 'ok' && ev.resolution) {
+                setLiveResolutions(prev => ({ ...prev, [ev.index]: ev.resolution! }));
+              } else if (ev.state === 'fail') {
+                setResolveErrors(prev => ({ ...prev, [ev.index]: ev.error || 'Could not resolve offer.' }));
+              }
+            }
+          } catch {
+            // ignore keepalive/malformed SSE frames
+          }
+        }
+      }
+      onChanged(doc.id);
+    } catch {
+      setBulkError('Network error resolving offers.');
+    } finally {
+      setResolving(new Set());
+    }
+  }
+
+  async function acceptResolution(idx: number) {
+    if (acceptingIdx !== null) return;
+    setAcceptingIdx(idx);
+    setResolveErrors(prev => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+    try {
+      const res = await fetch(`${SOURCE_ENDPOINT}/${encodeURIComponent(doc.id)}/resolve/accept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content_hash: doc.content_hash ?? '', candidate_index: idx }),
+      });
+      if (!res.ok) {
+        const problem: { error?: string } = await res.json().catch(() => ({}));
+        setResolveErrors(prev => ({ ...prev, [idx]: problem.error || `Accept failed (HTTP ${res.status})` }));
+        return;
+      }
+      setLiveResolutions(prev => {
+        const next = { ...prev };
+        delete next[idx];
+        return next;
+      });
+      onChanged(doc.id);
+    } catch {
+      setResolveErrors(prev => ({ ...prev, [idx]: 'Network error accepting resolution.' }));
+    } finally {
+      setAcceptingIdx(null);
+    }
+  }
 
   const unpromotedSelected = readyNewIndices.filter(idx => selected.has(idx));
   const allSelected = readyNewIndices.length > 0 && readyNewIndices.every(idx => selected.has(idx));
@@ -1074,7 +1274,23 @@ function PromoteCandidateList({
             <span className="tui-partition-title tui-partition-title--warn">
               Needs Review · Override &amp; Promote ({visibleReview.length})
             </span>
-            <span className="tui-mark tui-mark-warn">!</span>
+            <div className="tui-bulk-right">
+              {resolvableReviewIndices.length > 0 && (
+                <button
+                  type="button"
+                  className="tui-chip"
+                  disabled={busy || bulkBusy || resolving.size > 0}
+                  onClick={() => void resolveOffers(resolvableReviewIndices)}
+                >
+                  {resolving.size > 0
+                    ? `Resolving (${resolving.size} left)…`
+                    : resolvableReviewIndices.length > 20
+                      ? `Resolve 20 of ${resolvableReviewIndices.length} flagged`
+                      : `Resolve all flagged (${resolvableReviewIndices.length})`}
+                </button>
+              )}
+              <span className="tui-mark tui-mark-warn">!</span>
+            </div>
           </div>
           <div className="tui-candidates">
             {visibleReview.map(idx => (
@@ -1092,7 +1308,13 @@ function PromoteCandidateList({
                   setPromoted(prev => new Set(prev).add(idx));
                   onChanged(doc.id);
                 }}
-                onDeepCheck={onDeepCheck}
+                canResolve={canResolveCandidate(doc.candidates[idx])}
+                resolving={resolving.has(idx)}
+                resolveError={resolveErrors[idx] ?? ''}
+                resolution={liveResolutions[idx] ?? doc.candidates[idx].resolution}
+                accepting={acceptingIdx === idx}
+                onResolve={() => void resolveOffers([idx])}
+                onAccept={() => void acceptResolution(idx)}
               />
             ))}
           </div>
@@ -1123,7 +1345,13 @@ function PromoteCandidateList({
                   setPromoted(prev => new Set(prev).add(idx));
                   onChanged(doc.id);
                 }}
-                onDeepCheck={onDeepCheck}
+                canResolve={canResolveCandidate(doc.candidates[idx])}
+                resolving={resolving.has(idx)}
+                resolveError={resolveErrors[idx] ?? ''}
+                resolution={liveResolutions[idx] ?? doc.candidates[idx].resolution}
+                accepting={acceptingIdx === idx}
+                onResolve={() => void resolveOffers([idx])}
+                onAccept={() => void acceptResolution(idx)}
               />
             ))}
           </div>
@@ -1545,15 +1773,24 @@ export function SourceIntake({
   useEffect(() => {
     if (initialURL) setURL(initialURL);
   }, [initialURL]);
-  const [busy, setBusy] = useState(false);
+  const [activeCount, setActiveCount] = useState(0);
+  const [queuedCount, setQueuedCount] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [loadError, setLoadError] = useState('');
+  const activeRunsRef = useRef(0);
+  const runSeqRef = useRef(0);
+  const selectedRunKeyRef = useRef(selectedRunKey);
+  selectedRunKeyRef.current = selectedRunKey;
+
+  type SubmitOpts = { focusMerchant?: string; depth?: number; bypassGate?: boolean; overrideReason?: string; parentID?: string; followLinks?: boolean };
+  const queueRef = useRef<Array<{ key: string; rawURL: string; label: string; opts?: SubmitOpts }>>([]);
+  const MAX_CONCURRENT_RUNS = 4;
 
   useEffect(() => {
-    if (!busy) return;
+    if (activeCount === 0) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(timer);
-  }, [busy]);
+  }, [activeCount]);
 
   useEffect(() => {
     if (!onClose) return;
@@ -1611,17 +1848,40 @@ export function SourceIntake({
     }
   }
 
-  async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean; overrideReason?: string; parentID?: string; followLinks?: boolean }) {
+  function submitURL(rawURL: string, opts?: SubmitOpts) {
     const trimmed = rawURL.trim();
-    if (busy || !enabled || !settings || !trimmed) return;
-    const silenceSeconds = settings.stream_silence_seconds;
-    setBusy(true);
+    if (!enabled || !settings || !trimmed) return;
     setLoadError('');
-
-    const runKey = `run-${Date.now()}`;
+    const runKey = `run-${Date.now()}-${++runSeqRef.current}`;
     const label = opts?.focusMerchant ? `${trimmed} [depth 1 · ${opts.focusMerchant}]` : trimmed;
-    setRuns(prev => [{ key: runKey, status: 'running', submittedURL: label, stages: initialLiveStages(), activeStage: 'verify_url' }, ...prev]);
+    setRuns(prev => [{ key: runKey, status: 'queued', submittedURL: label, parentID: opts?.parentID }, ...prev]);
     setSelectedRunKey(runKey);
+    queueRef.current.push({ key: runKey, rawURL: trimmed, label, opts });
+    setQueuedCount(queueRef.current.length);
+    drainQueue();
+  }
+
+  function drainQueue() {
+    while (activeRunsRef.current < MAX_CONCURRENT_RUNS && queueRef.current.length > 0) {
+      const next = queueRef.current.shift()!;
+      activeRunsRef.current += 1;
+      setActiveCount(activeRunsRef.current);
+      setQueuedCount(queueRef.current.length);
+      void executeRun(next.key, next.rawURL, next.label, next.opts);
+    }
+  }
+
+  async function executeRun(runKey: string, trimmed: string, label: string, opts?: SubmitOpts) {
+    if (!settings) {
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
+      setActiveCount(activeRunsRef.current);
+      drainQueue();
+      return;
+    }
+    const silenceSeconds = settings.stream_silence_seconds;
+    setRuns(prev => prev.map(item => (item.key === runKey
+      ? { key: runKey, status: 'running', submittedURL: label, parentID: opts?.parentID, stages: initialLiveStages(), activeStage: 'verify_url' }
+      : item)));
     const runTimings: Partial<Record<StageKey, number>> = {};
     const childPrefix = `child-${runKey}-`;
     const controller = new AbortController();
@@ -1716,16 +1976,17 @@ export function SourceIntake({
                 item.key !== runKey && !(item.status === 'done' && item.doc.id === checked.id));
               return [{ key: doneKey, status: 'done', doc: checked, timings: savedTimings }, ...filtered];
             });
-            setSelectedRunKey(doneKey);
             setExpandedRuns(prev => ({ ...prev, [doneKey]: true }));
-            setSelectedStage(opts?.followLinks ? 'normalize' : checked.candidates.length > 0 ? 'promote' : checked.outcome === 'extraction_failed' ? 'normalize' : 'verify_content');
-            setURL('');
+            if (selectedRunKeyRef.current === runKey) {
+              setSelectedRunKey(doneKey);
+              setSelectedStage(opts?.followLinks ? 'normalize' : checked.candidates.length > 0 ? 'promote' : checked.outcome === 'extraction_failed' ? 'normalize' : 'verify_content');
+            }
             return;
           }
           const stageKey = ev.stage as StageKey;
           if (!isChild) {
             if (ev.elapsed_ms !== undefined) runTimings[stageKey] = ev.elapsed_ms;
-            if (ev.document) setSelectedStage(stageKey);
+            if (ev.document && selectedRunKeyRef.current === runKey) setSelectedStage(stageKey);
           }
           const stamp = Date.now();
           setRuns(prev => {
@@ -1805,9 +2066,10 @@ export function SourceIntake({
           item.key !== runKey && !(item.status === 'done' && item.doc.id === checked.id));
         return [{ key: doneKey, status: 'done', doc: checked }, ...filtered];
       });
-      setSelectedRunKey(doneKey);
-      setSelectedStage(checked.candidates.length > 0 ? 'promote' : 'verify_content');
-      setURL('');
+      if (selectedRunKeyRef.current === runKey) {
+        setSelectedRunKey(doneKey);
+        setSelectedStage(checked.candidates.length > 0 ? 'promote' : 'verify_content');
+      }
     } catch {
       setRuns(prev => prev.map(item => (item.key === runKey
         ? { key: runKey, status: 'error', submittedURL: trimmed, message: 'Network error checking source.' }
@@ -1822,7 +2084,9 @@ export function SourceIntake({
         item.status === 'running' && (item.key === runKey || item.key.startsWith(childPrefix))
           ? { key: item.key, status: 'error', submittedURL: item.submittedURL, message, parentID: item.parentID }
           : item)));
-      setBusy(false);
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
+      setActiveCount(activeRunsRef.current);
+      drainQueue();
     }
   }
 
@@ -1865,6 +2129,13 @@ export function SourceIntake({
       <div className="tui-bar">
         <div className="tui-bar-left">
           <span className="tui-bar-title">source-intake pipeline</span>
+          {(activeCount > 0 || queuedCount > 0) && (
+            <span className="tui-dim">
+              {activeCount > 0 ? `${activeCount} running` : ''}
+              {activeCount > 0 && queuedCount > 0 ? ' · ' : ''}
+              {queuedCount > 0 ? `${queuedCount} queued` : ''}
+            </span>
+          )}
         </div>
         <div className="tui-bar-right">
           {settings && (
@@ -1903,7 +2174,7 @@ export function SourceIntake({
                 <select
                   aria-label="Normalize model"
                   value={selectedModel}
-                  disabled={busy}
+                  disabled={activeCount > 0}
                   onChange={e => setSelectedModel(e.target.value)}
                 >
                   {settings.available_models.map(m => <option key={m} value={m}>{m}</option>)}
@@ -1922,9 +2193,11 @@ export function SourceIntake({
           onSubmit={event => {
             event.preventDefault();
             const trimmed = url.trim();
-            if (!trimmed || busy || searchingWeb) return;
-            if (/^https?:\/\//i.test(trimmed)) {
-              void submitURL(trimmed);
+            if (!trimmed || searchingWeb || !enabled) return;
+            const parts = trimmed.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+            if (parts.length > 0 && parts.every(p => /^https?:\/\//i.test(p))) {
+              for (const u of parts) submitURL(u);
+              setURL('');
             } else {
               void runWebQuery(trimmed);
             }
@@ -1936,15 +2209,15 @@ export function SourceIntake({
               id="source-url"
               aria-label="Public source URL or web search query"
               type="text"
-              placeholder="paste https://... URL or type a web search query (e.g. Veterans Day free meals Austin)"
+              placeholder="paste one or more https://... URLs (space/comma separated) or type a web search query"
               required
-              maxLength={2048}
+              maxLength={4096}
               value={url}
               onChange={event => setURL(event.target.value)}
-              disabled={busy || searchingWeb || !enabled}
+              disabled={searchingWeb || !enabled}
             />
-            <button type="submit" className="tui-run-btn" disabled={busy || searchingWeb || !enabled}>
-              {busy ? 'Running…' : searchingWeb ? 'Searching…' : /^https?:\/\//i.test(url.trim()) ? 'Run pipeline' : 'Search / Run'}
+            <button type="submit" className="tui-run-btn" disabled={searchingWeb || !enabled}>
+              {searchingWeb ? 'Searching…' : /^https?:\/\//i.test(url.trim()) ? (activeCount >= MAX_CONCURRENT_RUNS ? 'Queue pipeline' : 'Run pipeline') : 'Search / Run'}
             </button>
           </div>
           <div className="tui-examples" aria-label="Example source URLs">
@@ -1953,8 +2226,9 @@ export function SourceIntake({
                 key={example.url}
                 type="button"
                 className="tui-chip"
-                disabled={busy || !enabled}
-                onClick={() => setURL(example.url)}
+                disabled={!enabled}
+                title={`Run or queue ${example.url}`}
+                onClick={() => submitURL(example.url)}
               >
                 {example.label}
               </button>
@@ -1992,13 +2266,10 @@ export function SourceIntake({
                       <button
                         type="button"
                         className="tui-run-btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setURL(src.url);
-                          void submitURL(src.url);
-                        }}
+                        disabled={!enabled}
+                        onClick={() => submitURL(src.url)}
                       >
-                        Run pipeline →
+                        {activeCount >= MAX_CONCURRENT_RUNS ? 'Queue →' : 'Run pipeline →'}
                       </button>
                     )}
                   </div>
@@ -2013,7 +2284,7 @@ export function SourceIntake({
             {runs.length > 0 && (() => {
               const classifyRun = (r: IntakeRun): 'ok' | 'warn' | 'fail' => {
                 if (r.status === 'error') return 'fail';
-                if (r.status === 'running') return 'ok';
+                if (r.status === 'running' || r.status === 'queued') return 'ok';
                 const st = deriveStages(r.doc, r.timings);
                 if (st.some(s => s.state === 'fail')) return 'fail';
                 if (st.some(s => s.state === 'warn')) return 'warn';
@@ -2043,7 +2314,7 @@ export function SourceIntake({
               <p className="tui-dim">Submit a public URL above to run the 5-stage contract pipeline.</p>
             )}
             {orderedRuns.filter(run => {
-              if (runFilter === 'all' || run.status === 'running') return true;
+              if (runFilter === 'all' || run.status === 'running' || run.status === 'queued') return true;
               if (run.status === 'error') return runFilter === 'fail';
               const st = deriveStages(run.doc, run.timings);
               const tone = st.some(s => s.state === 'fail') ? 'fail' : st.some(s => s.state === 'warn') ? 'warn' : 'ok';
@@ -2051,6 +2322,21 @@ export function SourceIntake({
             }).map(run => {
               const isSelectedRun = activeRun?.key === run.key;
               const childClass = isNested(run) ? ' tui-run-block--child' : '';
+              if (run.status === 'queued') {
+                return (
+                  <div key={run.key} className={`tui-run-block${isSelectedRun ? ' tui-run-block--active' : ''}${childClass}`}>
+                    <button
+                      type="button"
+                      className="tui-run-summary"
+                      onClick={() => setSelectedRunKey(run.key)}
+                    >
+                      <span className="tui-dim" aria-label="queued">⋯</span>
+                      <span className="tui-verb">{run.submittedURL}</span>
+                      <span className="tui-dim">queued</span>
+                    </button>
+                  </div>
+                );
+              }
               if (run.status === 'running') {
                 return (
                   <div key={run.key} className={`tui-run-block tui-run-block--active${childClass}`}>
@@ -2166,7 +2452,7 @@ export function SourceIntake({
                 stage={selectedStage}
                 prompts={prompts}
                 timezone={timezone}
-                busy={busy}
+                busy={false}
                 onDeepCheck={(detailURL, merchant) => {
                   void submitURL(detailURL, { focusMerchant: merchant, depth: 1, parentID: activeRun.doc.id });
                 }}
@@ -2189,7 +2475,7 @@ export function SourceIntake({
                     stage={selectedStage}
                     prompts={prompts}
                     timezone={timezone}
-                    busy={busy}
+                    busy={false}
                     onDeepCheck={(detailURL, merchant) => {
                       void submitURL(detailURL, { focusMerchant: merchant, depth: 1 });
                     }}
@@ -2213,6 +2499,13 @@ export function SourceIntake({
                     })}
                   </div>
                 )}
+              </div>
+            ) : activeRun?.status === 'queued' ? (
+              <div className="tui-inspector-body">
+                <div className="tui-live-banner">
+                  <span className="tui-dim">⋯</span>
+                  <span>Queued: {activeRun.submittedURL} — will start automatically when one of the {MAX_CONCURRENT_RUNS} active slots opens.</span>
+                </div>
               </div>
             ) : activeRun?.status === 'error' ? (
               <p className="tui-err-line">{activeRun.message}</p>

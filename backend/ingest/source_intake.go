@@ -138,8 +138,16 @@ type SourceLimits struct {
 	ChunkMaxChars    int
 	ChunkConcurrency int
 	MaxChunks        int
+	Resolve          ResolveLimits
 	Fetch            FetchLimits
 	Overpass         OverpassLimits
+}
+
+// ResolveLimits bounds one ResolveOffers request.
+type ResolveLimits struct {
+	MaxOffers      int
+	Concurrency    int
+	LinkedMaxChars int
 }
 
 // FetchLimits bounds outbound public page fetches.
@@ -181,6 +189,11 @@ func SourceLimitsFromConfig(cfg config.IngestConfig) SourceLimits {
 		ChunkMaxChars:    cfg.ChunkMaxChars,
 		ChunkConcurrency: cfg.ChunkConcurrency,
 		MaxChunks:        cfg.MaxChunks,
+		Resolve: ResolveLimits{
+			MaxOffers:      cfg.Resolve.MaxOffers,
+			Concurrency:    cfg.Resolve.Concurrency,
+			LinkedMaxChars: cfg.Resolve.LinkedMaxChars,
+		},
 		Fetch: FetchLimits{
 			Timeout:               seconds(cfg.Fetch.TimeoutSeconds),
 			DialTimeout:           seconds(cfg.Fetch.DialTimeoutSeconds),

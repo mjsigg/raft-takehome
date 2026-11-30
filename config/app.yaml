@@ -54,12 +54,18 @@ ingest:
   # Browsers treat stream_silence_seconds without a heartbeat as a dead connection.
   heartbeat_seconds: 15
   stream_silence_seconds: 75
-  max_concurrent_runs: 2
-  child_links_per_run: 3
+  max_concurrent_runs: 5
+  child_links_per_run: 1
   recent_documents: 10
   chunk_max_chars: 2600
-  chunk_concurrency: 6
+  chunk_concurrency: 12
   max_chunks: 24
+  # "Resolve with AI": one ai.claude_model call per offer, bounded by run_timeout_seconds.
+  resolve:
+    max_offers: 20
+    concurrency: 8
+    # How much of an offer's linked page is read.
+    linked_max_chars: 12000
   # Outbound page fetches. The public-address and port policy stays in code.
   fetch:
     timeout_seconds: 10

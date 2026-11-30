@@ -41,6 +41,9 @@ type SourceIntakeSettings struct {
 	Username             string              `json:"username"` // recorded on overrides
 	Judge                ai.OfferJudge       `json:"-"`
 	Gates                ai.OfferGates       `json:"-"`
+
+	ResolveOffersMax int                    `json:"resolve_offers_max"`
+	Resolver         ingest.SourceExtractor `json:"-"` // nil without a Claude key
 }
 
 type SourceDocumentsResponse struct {
@@ -193,60 +196,32 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		// Public fetch, System 1 gate, optional System 2 extraction, and depth-1 hops use bounded budgets.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.Limits.RunTimeout + settings.Limits.WriteGrace))
 
+		// Decouple the server run from the browser tab: closing or reloading a tab stops SSE
+		// delivery, while the server finishes the run (bounded by RunTimeout) and saves to Postgres.
+		runCtx := context.WithoutCancel(r.Context())
+
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("X-Accel-Buffering", "no")
-			flusher, _ := w.(http.Flusher)
-			var writeMu sync.Mutex
+			send, stop := openStream(w, r.Context(), settings.Limits.Heartbeat)
+			defer stop()
 			sendEvent := func(ev ingest.StageEvent) {
-				if ev.Document != nil && len(ev.Document.Candidates) > 0 {
-					slice := []ingest.SourceDocument{*ev.Document}
-					annotateDocuments(r.Context(), pool, slice)
-					ev.Document = &slice[0]
-				}
-				payload, err := json.Marshal(ev)
-				if err != nil {
+				if r.Context().Err() != nil {
 					return
 				}
-				writeMu.Lock()
-				defer writeMu.Unlock()
-				fmt.Fprintf(w, "event: stage\ndata: %s\n\n", payload)
-				if flusher != nil {
-					flusher.Flush()
+				if ev.Document != nil && len(ev.Document.Candidates) > 0 {
+					slice := []ingest.SourceDocument{*ev.Document}
+					annotateDocuments(runCtx, pool, slice)
+					ev.Document = &slice[0]
 				}
+				send("stage", ev)
 			}
-			// Long normalize calls are silent, so heartbeats let the browser tell slow from dead.
-			stopHeartbeat := make(chan struct{})
-			var heartbeat sync.WaitGroup
-			heartbeat.Add(1)
-			go func() {
-				defer heartbeat.Done()
-				ticker := time.NewTicker(settings.Limits.Heartbeat)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-stopHeartbeat:
-						return
-					case <-ticker.C:
-						writeMu.Lock()
-						fmt.Fprint(w, ": heartbeat\n\n")
-						if flusher != nil {
-							flusher.Flush()
-						}
-						writeMu.Unlock()
-					}
-				}
-			}()
-			defer heartbeat.Wait()
-			defer close(stopHeartbeat)
-			if _, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, sendEvent); err != nil {
+			if _, err := ingest.CheckPublicSourceStream(runCtx, pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, sendEvent); err != nil {
 				slog.Error("source check failed", "url", target.String(), "error", err)
 				sendEvent(ingest.StageEvent{Stage: ingest.StageError, State: ingest.StageFail, Summary: "Could not save the source check."})
 			}
 			return
 		}
 
-		document, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, nil)
+		document, err := ingest.CheckPublicSourceStream(runCtx, pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, nil)
 		if errors.Is(err, deals.ErrInvalidInput) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -259,6 +234,77 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		slice := []ingest.SourceDocument{document}
 		annotateDocuments(r.Context(), pool, slice)
 		writeJSON(w, http.StatusOK, slice[0])
+	})
+
+	mux.HandleFunc(string(RouteResolveSourceOffers), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !requestAllowed(settings.Access, r) {
+			writeError(w, http.StatusForbidden, "Resolving offers requires a same-origin request to the local map.")
+			return
+		}
+		if pool == nil || settings.Resolver == nil {
+			writeError(w, http.StatusServiceUnavailable, "Resolving offers requires the map database and ANTHROPIC_API_KEY.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
+		var input ingest.ResolveInput
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		input.SourceDocumentID = r.PathValue("id")
+		select {
+		case inFlight <- struct{}{}:
+			defer func() { <-inFlight }()
+		default:
+			writeError(w, http.StatusTooManyRequests, "Source checks are busy. Try again shortly.")
+			return
+		}
+		opts := ingest.SourceOptions{Limits: settings.Limits, Judge: settings.Judge, Gates: settings.Gates}
+		run, err := ingest.BeginResolve(r.Context(), pool, input, opts)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.Limits.RunTimeout + settings.Limits.WriteGrace))
+		send, stop := openStream(w, r.Context(), settings.Limits.Heartbeat)
+		defer stop()
+		runCtx := context.WithoutCancel(r.Context())
+		if err := run.Resolve(runCtx, pool, settings.Resolver, func(ev ingest.ResolveEvent) { send("resolve", ev) }); err != nil {
+			slog.Error("resolve offers failed", "document", input.SourceDocumentID, "error", err)
+			send("resolve", ingest.ResolveEvent{Index: -1, State: ingest.StageFail, Error: "Could not save the results."})
+			return
+		}
+		send("resolve", ingest.ResolveEvent{Index: -1, State: ingest.StageOK})
+	})
+
+	mux.HandleFunc(string(RouteAcceptResolution), func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !requestAllowed(settings.Access, r) {
+			writeError(w, http.StatusForbidden, "Accepting a resolution requires a same-origin request to the local map.")
+			return
+		}
+		if pool == nil {
+			writeError(w, http.StatusServiceUnavailable, "Accepting a resolution requires the map database.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
+		var input ingest.AcceptResolveInput
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		input.SourceDocumentID = r.PathValue("id")
+		updated, err := ingest.AcceptResolution(r.Context(), pool, input)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
 	})
 
 	mux.HandleFunc(string(RoutePromoteSourceCandidate), func(w http.ResponseWriter, r *http.Request) {
@@ -460,6 +506,53 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			Businesses: leads,
 		})
 	})
+}
+
+// openStream starts an event stream with heartbeats, so the browser can tell a slow call from a
+// dead connection. send is safe to call concurrently.
+func openStream(w http.ResponseWriter, clientCtx context.Context, every time.Duration) (send func(event string, payload any), stop func()) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, _ := w.(http.Flusher)
+	var mu sync.Mutex
+	write := func(text string) {
+		if clientCtx.Err() != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if clientCtx.Err() != nil {
+			return
+		}
+		fmt.Fprint(w, text)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	done := make(chan struct{})
+	var heartbeat sync.WaitGroup
+	heartbeat.Add(1)
+	go func() {
+		defer heartbeat.Done()
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				write(": heartbeat\n\n")
+			}
+		}
+	}()
+	send = func(event string, payload any) {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, body))
+	}
+	return send, func() { close(done); heartbeat.Wait() }
 }
 
 // annotateDocuments adds what is worked out on read: page coverage, and how each offer relates to

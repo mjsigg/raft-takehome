@@ -38,6 +38,23 @@ func TestSourceIntakeLocalOnlyAndDatabaseOptional(t *testing.T) {
 	}
 }
 
+func TestResolveNeedsLocalRequestAndKeys(t *testing.T) {
+	mux := http.NewServeMux()
+	registerSourceIntake(mux, nil, nil, nil, 0, SourceIntakeSettings{Access: config.AccessLocal})
+	for origin, want := range map[string]int{"": 503, "https://publisher.example": 403} {
+		request := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/source-documents/x/resolve", strings.NewReader("{}"))
+		request.RemoteAddr = "127.0.0.1:51234"
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Errorf("%q: %d %s", origin, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestAccessModes(t *testing.T) {
 	const local, docker = "127.0.0.1:5000", "172.18.0.1:5000"
 	for _, tc := range []struct {

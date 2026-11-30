@@ -278,6 +278,9 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		AvailableModels:      cfg.AI.AvailableModels,
 		Timezone:             cfg.App.Timezone,
 		BaseClaude:           aiSvc.Extractor,
+		Username:             cfg.App.Username,
+		Judge:                aiSvc.OfferJudge,
+		Gates:                ai.OfferGates{Hold: cfg.AI.OfferGate, SupportWarn: cfg.AI.OfferGate, SupportHold: cfg.AI.SupportHold},
 	}
 	registerSourceIntake(mux, pool, aiSvc.SourceGate, extractor, aiSvc.MaxInputBytes, intakeSettings)
 

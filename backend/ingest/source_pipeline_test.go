@@ -29,7 +29,7 @@ func TestPipelineTrace(t *testing.T) {
 		return fmt.Sprintf(`{"observed_merchant":%q,"offer_summary":"15%% off","scope":"local","category":"retail","stated_dates":"November 11","year":null,"valid_from":null,"valid_through":null,"eligibility":["veterans"],"requires_id":true,"id_proof":"military ID","location_scope":"all stores","supporting_excerpt":%q}`, merchant, excerpt)
 	}
 	reply := func(offers ...string) string { return `{"candidates":[` + strings.Join(offers, ",") + `]}` }
-	const page = "<html><head><link rel=\"canonical\" href=\"https://publisher.example/offers/\"></head><main><h2>Deals</h2><p>" + excerpt + "</p><a href=\"/books\">Example Books</a></main></html>"
+	const page = "<html><head><link rel=\"canonical\" href=\"https://publisher.example/offers/\"></head><main><h2>Deals</h2><p><a href=\"/books\">Example Books</a> gives veterans 15% off on November 11 with military ID at all stores.</p></main></html>"
 	long := "<main><h2>One</h2><p>" + excerpt + strings.Repeat(" Filler text about the event.", 60) + "</p><h2>Two</h2><p>Bad Diner mentions something." + strings.Repeat(" More filler text here.", 80) + "</p></main>"
 
 	relevant := gateFixture(func() (ai.SourceGateResult, error) {
@@ -120,6 +120,7 @@ func TestPipelineTrace(t *testing.T) {
 			if tc.model != nil {
 				extractor = sourceFixtureExtractor(func(_ context.Context, _, text string, _ json.RawMessage) (json.RawMessage, error) {
 					out, err := tc.model(text)
+					out = string(citing(json.RawMessage(out), text))
 					return json.RawMessage(out), err
 				})
 			}

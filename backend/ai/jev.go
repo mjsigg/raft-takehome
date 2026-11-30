@@ -222,6 +222,33 @@ func (j *JevClient) CheckSourceRelevance(ctx context.Context, pageURL, pageText 
 	}, nil
 }
 
+// JudgeOffer asks three questions about one offer. One offer per request is more reliable than
+// several (see DEVLOG, 2026-11-29 trials).
+func (j *JevClient) JudgeOffer(ctx context.Context, offer OfferClaim) (OfferJudgment, error) {
+	const op = "ai.JevClient.JudgeOffer"
+	decoded, err := j.sendSystemOne(ctx, op, jevSystemOneRequest{
+		Model: j.model,
+		State: offer,
+		Questions: map[string]jevQuestion{
+			"right_merchant": {Type: "noul", Instructions: "Is merchant the full name of the specific business that page_text says makes the offer in quote? A section heading, a category, part of a name, or a different business is not."},
+			"veterans_offer": {Type: "noul", Instructions: "Does quote give veterans or military members a discount, free item, or other benefit for Veterans Day? An event open to everyone, a statement that there is no offer, or a year-round discount is not."},
+			"supported":      {Type: "noul", Instructions: "Does quote state everything claimed in offer?"},
+		},
+	})
+	if err != nil {
+		return OfferJudgment{}, err
+	}
+	var out OfferJudgment
+	for key, score := range map[string]*float64{"right_merchant": &out.RightMerchant, "veterans_offer": &out.VeteransOffer, "supported": &out.Supported} {
+		answer, ok := decoded.Answers[key]
+		if !ok || answer.Noul < 0 || answer.Noul > 1 {
+			return OfferJudgment{}, fmt.Errorf("%s: no valid answer for %s: %w", op, key, ErrInvalidResponse)
+		}
+		*score = answer.Noul
+	}
+	return out, nil
+}
+
 func (j *JevClient) sendSystemOne(ctx context.Context, op string, payload jevSystemOneRequest) (jevSystemOneResponse, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {

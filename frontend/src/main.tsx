@@ -88,6 +88,7 @@ type NavigatorDeal = {
   status: ListingStatus;
   ai_verified?: boolean;
   human_verified?: boolean;
+  human_override?: { reason: string; username: string; at: string; problem: string };
   evidence_url?: string;
   source_name?: string;
 };
@@ -1266,7 +1267,13 @@ function App() {
 
                       const verTags = (
                         <span className="deal-ver-badges">
-                          {deal.human_verified && <span className="ver-pill ver-pill--human">Human ✓</span>}
+                          {deal.human_override ? (
+                            <span className="ver-pill ver-pill--human" title={`${deal.human_override.reason} (checks said: ${deal.human_override.problem})`}>
+                              Override · {deal.human_override.username} · {new Date(deal.human_override.at).toLocaleDateString()}
+                            </span>
+                          ) : (
+                            deal.human_verified && <span className="ver-pill ver-pill--human">Human ✓</span>
+                          )}
                           {deal.ai_verified && <span className="ver-pill ver-pill--ai">AI ✓</span>}
                         </span>
                       );

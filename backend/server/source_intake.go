@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ type SourceIntakeSettings struct {
 	DiscoverTimeout      time.Duration       `json:"-"`
 	MaxRequestBytes      int64               `json:"-"`
 	BaseClaude           *ai.ClaudeClient    `json:"-"`
+	Username             string              `json:"username"` // recorded on overrides
+	Judge                ai.OfferJudge       `json:"-"`
+	Gates                ai.OfferGates       `json:"-"`
 }
 
 type SourceDocumentsResponse struct {
@@ -48,13 +52,14 @@ type SourceDocumentsResponse struct {
 }
 
 type SubmitSourceRequest struct {
-	URL           string `json:"url"`
-	FocusMerchant string `json:"focus_merchant,omitempty"`
-	Depth         int    `json:"depth,omitempty"`
-	Model         string `json:"model,omitempty"`
-	BypassGate    bool   `json:"bypass_gate,omitempty"`
-	ParentID      string `json:"parent_id,omitempty"`
-	FollowLinks   bool   `json:"follow_links,omitempty"`
+	URL            string `json:"url"`
+	FocusMerchant  string `json:"focus_merchant,omitempty"`
+	Depth          int    `json:"depth,omitempty"`
+	Model          string `json:"model,omitempty"`
+	BypassGate     bool   `json:"bypass_gate,omitempty"`
+	OverrideReason string `json:"override_reason,omitempty"` // required with bypass_gate
+	ParentID       string `json:"parent_id,omitempty"`
+	FollowLinks    bool   `json:"follow_links,omitempty"`
 }
 
 type DiscoverSourcesRequest struct {
@@ -163,6 +168,16 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 
 			FollowLinksOnly: input.FollowLinks,
 			Limits:          settings.Limits,
+			Judge:           settings.Judge,
+			Gates:           settings.Gates,
+		}
+		if opts.BypassGate {
+			override, err := deals.ParseOverride(input.OverrideReason, settings.Username, "", time.Now())
+			if err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			opts.PageOverride = &override
 		}
 		if opts.FollowLinksOnly && opts.Depth != 0 {
 			writeError(w, http.StatusBadRequest, "only a top-level page's links can be followed")
@@ -264,6 +279,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			return
 		}
 		input.SourceDocumentID = r.PathValue("id")
+		input.Username = settings.Username
 		promoted, err := ingest.PromoteCandidate(r.Context(), pool, input)
 		if err != nil {
 			writeDomainError(w, err)
@@ -450,34 +466,42 @@ func markCandidatesInDB(ctx context.Context, pool *pgxpool.Pool, docs []ingest.S
 	if pool == nil || len(docs) == 0 {
 		return
 	}
-	rows, err := pool.Query(ctx, `SELECT business_id, year FROM deal_listings`)
+	rows, err := pool.Query(ctx, `
+		SELECT d.business_id, d.year, d.offer_key, COALESCE(array_agg(e.evidence_url) FILTER (WHERE e.evidence_url IS NOT NULL), '{}')
+		FROM deal_listings d LEFT JOIN source_evidence e ON e.deal_listing_id = d.id
+		GROUP BY d.id`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 
-	byBizYear := make(map[string]bool)
-	byBiz := make(map[string]bool)
+	type savedOffer struct {
+		year int
+		key  string
+		urls []string
+	}
+	saved := make(map[string][]savedOffer)
 	for rows.Next() {
 		var bizID string
-		var yr int
-		if rows.Scan(&bizID, &yr) == nil {
-			byBiz[bizID] = true
-			byBizYear[fmt.Sprintf("%s:%d", bizID, yr)] = true
+		var o savedOffer
+		if rows.Scan(&bizID, &o.year, &o.key, &o.urls) == nil {
+			saved[bizID] = append(saved[bizID], o)
 		}
 	}
 	for i := range docs {
 		for j := range docs[i].Candidates {
 			c := &docs[i].Candidates[j]
-			slug := ingest.SlugifyBusinessID(c.Listing.ObservedMerchant)
-			if slug == "" {
+			offers := saved[ingest.SlugifyBusinessID(c.Listing.ObservedMerchant)]
+			if len(offers) == 0 {
 				continue
 			}
-			if c.Listing.Year != nil {
-				c.AlreadyInDB = byBizYear[fmt.Sprintf("%s:%d", slug, *c.Listing.Year)] || byBiz[slug]
-			} else {
-				c.AlreadyInDB = byBiz[slug]
-			}
+			// Another offer from the same page is new. Anything else might be the same offer.
+			key := ingest.OfferKey(docs[i], *c)
+			same := slices.ContainsFunc(offers, func(o savedOffer) bool { return o.key == key })
+			sibling := key != deals.MainOffer && !slices.ContainsFunc(offers, func(o savedOffer) bool {
+				return o.key == deals.MainOffer || !slices.Contains(o.urls, docs[i].CanonicalURL)
+			})
+			c.AlreadyInDB = same || !sibling
 		}
 	}
 }

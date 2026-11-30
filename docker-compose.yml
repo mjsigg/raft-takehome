@@ -26,6 +26,7 @@ services:
       DATABASE_URL: "postgres://raft:raft@postgres:5432/raft?sslmode=disable"
       APP_CONFIG_PATH: "../config/app.yaml"
       APP_CONFIG_OVERLAY: "../config/compose.yaml"
+      APP_USERNAME: "${APP_USERNAME:-}"
       TYPESAFE_API_KEY: "${TYPESAFE_API_KEY:-}"
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
     ports:

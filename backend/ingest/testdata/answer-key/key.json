@@ -1,0 +1,318 @@
+[
+  {
+    "file": "roundup-a.html",
+    "source": "https://www.military.com/veterans-day/restaurants-veterans-day-military-discounts.html",
+    "kind": "roundup",
+    "year": 2026,
+    "not_offers": [
+      "Chick-fil-A"
+    ],
+    "offers": [
+      {
+        "merchant": "Carrabba's",
+        "match": "free appetizer or dessert",
+        "quote": "On November 11, veterans and active-duty military receive a free appetizer or dessert.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Casey's",
+        "match": "complimentary coffee",
+        "quote": "All military service members can enjoy a complimentary coffee or fountain drink",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": null,
+        "requires_id": null,
+        "id_proof": null,
+        "location": "any Casey's location",
+        "skip": [
+          "eligibility"
+        ]
+      },
+      {
+        "merchant": "Cattlemens",
+        "match": "Sirloin Steak Dinner",
+        "quote": "Cattlemens is offering active, non-active, and retired military personnel a complimentary Sirloin Steak Dinner",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": null,
+        "requires_id": true,
+        "id_proof": "proof of service",
+        "location": "California",
+        "skip": [
+          "eligibility"
+        ]
+      },
+      {
+        "merchant": "Charleys Cheesesteaks",
+        "match": "Gourmet Fry",
+        "quote": "Active-duty military members and veterans get a free regular-sized Gourmet Fry on November 11.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": true,
+        "id_proof": "Military ID or proof of service",
+        "location": null
+      },
+      {
+        "merchant": "Cheddar's Scratch Kitchen",
+        "match": "free appetizer or dessert",
+        "quote": "Active-duty military members and veterans get a free appetizer or dessert when you dine on November 11 at participating locations.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": "participating locations"
+      },
+      {
+        "merchant": "Chelo's Hometown Bar & Grille",
+        "match": "free meal from a select menu",
+        "quote": "On November 11, Chelo's is offering a free meal from a select menu to all veterans with a valid military ID.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans"
+        ],
+        "requires_id": true,
+        "id_proof": "military ID",
+        "location": null
+      },
+      {
+        "merchant": "Chevys Fresh Mex",
+        "match": "2-Item Combo",
+        "quote": "Veterans and active military get a free 2-Item Combo all day on November 11.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Chili's",
+        "match": "free meal",
+        "quote": "All veterans and active-duty military members get a free meal on November 11 at participating locations.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": "participating locations"
+      },
+      {
+        "merchant": "Chipotle",
+        "match": "free chips",
+        "quote": "On November 11, active-duty U.S. service members and veterans get free chips",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": true,
+        "id_proof": "proof of military or veteran status",
+        "location": "participating locations"
+      },
+      {
+        "merchant": "Chuck-A-Rama",
+        "match": "free lunch",
+        "quote": "Veterans get a free lunch on November 11 from 11 a.m.–3 p.m.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans"
+        ],
+        "requires_id": true,
+        "id_proof": "military ID",
+        "location": null
+      }
+    ]
+  },
+  {
+    "file": "roundup-b.html",
+    "source": "https://www.military.com/veterans-day/restaurants-veterans-day-military-discounts.html",
+    "kind": "roundup",
+    "year": 2026,
+    "offers": [
+      {
+        "merchant": "Krystal",
+        "match": "Sausage Biscuit",
+        "quote": "Veterans and active-duty service members with valid military ID get a free Sausage Biscuit",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": true,
+        "id_proof": "military ID",
+        "location": null
+      },
+      {
+        "merchant": "Lazy Dog Restaurants",
+        "match": "Fireside Favorites",
+        "quote": "On November 11, active-duty military, veterans, retirees and reserve/National Guard members get a complimentary Fireside Favorites entrée",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty",
+          "reserve_guard"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Lion's Choice",
+        "match": "BOGO",
+        "quote": "Veterans get a sandwich BOGO on November 11.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans"
+        ],
+        "requires_id": true,
+        "id_proof": "Military ID",
+        "location": null
+      },
+      {
+        "merchant": "Little Caesars",
+        "match": "Lunch Combo",
+        "quote": "On November 11, from 11:00 a.m. to 2:00 p.m., veterans and active military can enjoy a complimentary Lunch Combo.",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Logan's Roadhouse",
+        "match": "free meal from the Veterans Day menu",
+        "quote": "Veterans and active-duty military members get a free meal from the Veterans Day menu",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Lucille's Smokehouse BBQ",
+        "match": "Pulled Pork Sandwich",
+        "quote": "Veterans get a complimentary Pulled Pork Sandwich",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null
+      },
+      {
+        "merchant": "Macayo's Mexican Restaurants",
+        "match": "chimichanga",
+        "quote": "On November 11, veterans can enjoy a free à la carte chimichanga at any location",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans"
+        ],
+        "requires_id": true,
+        "id_proof": "military ID",
+        "location": "any location"
+      }
+    ]
+  },
+  {
+    "file": "alamo.html",
+    "source": "https://www.thealamo.org/veterans-day",
+    "kind": "single_venue",
+    "offers": [
+      {
+        "merchant": "The Alamo",
+        "match": "free admission",
+        "quote": "Veterans and all active-duty, reserve, and guard service members will receive free admission to the Alamo Exhibit",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty",
+          "reserve_guard"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": "Alamo Exhibit"
+      },
+      {
+        "merchant": "The Alamo",
+        "match": "challenge coins",
+        "quote": "As an additional token of gratitude for their service, a limited quantity of exclusive challenge coins",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty",
+          "reserve_guard"
+        ],
+        "requires_id": null,
+        "id_proof": null,
+        "location": null,
+        "skip": [
+          "location"
+        ]
+      }
+    ]
+  },
+  {
+    "file": "bonefish.html",
+    "source": "https://www.military.com/discounts/bonefish-grill-veterans-day-military-discount",
+    "kind": "single_venue",
+    "focus": "Bonefish Grill",
+    "offers": [
+      {
+        "merchant": "Bonefish Grill",
+        "match": "Bang Bang Shrimp",
+        "quote": "Veterans, active-duty service members and their families get a complimentary order of Bang Bang Shrimp",
+        "dates": "November 11",
+        "year": 2026,
+        "eligibility": [
+          "veterans",
+          "active_duty",
+          "families_dependents"
+        ],
+        "requires_id": true,
+        "id_proof": "valid ID",
+        "location": "any Bonefish Grill location"
+      }
+    ]
+  }
+]

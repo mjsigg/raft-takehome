@@ -34,237 +34,237 @@ verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content fail "gate error" depth=0
-    url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=5884656f bytes=103 focus="" err="gate down" candidates=[] issues=[run/verify_content/gate_failed/] preview=103
-final url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=5884656f bytes=103 focus="" err="gate down" candidates=[] issues=[run/verify_content/gate_failed/]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=c045331a bytes=89 focus="" err="gate down" candidates=[] issues=[run/verify_content/gate_failed/] preview=89
+final url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=c045331a bytes=89 focus="" err="gate down" candidates=[] issues=[run/verify_content/gate_failed/]
 == gate blocks
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content fail "blocked · jev · unrelated · 10%" depth=0
-    url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[]
+    url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[]
 == no extractor
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize warn "Claude key unset" depth=0
-    url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[]
+    url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[]
 == no gate
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize ok "1 passed" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
 == model error
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize fail "extraction error" depth=0
-    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="model down" candidates=[] issues=[run/normalize/extraction_failed/] preview=103
-final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="model down" candidates=[] issues=[run/normalize/extraction_failed/]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="model down" candidates=[] issues=[run/normalize/extraction_failed/] preview=89
+final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="model down" candidates=[] issues=[run/normalize/extraction_failed/]
 == invalid reply
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize fail "extraction error" depth=0
-    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="invalid structured offer list" candidates=[] issues=[run/normalize/extraction_failed/] preview=103
-final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="invalid structured offer list" candidates=[] issues=[run/normalize/extraction_failed/]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="invalid structured offer list" candidates=[] issues=[run/normalize/extraction_failed/] preview=89
+final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="invalid structured offer list" candidates=[] issues=[run/normalize/extraction_failed/]
 == no offers
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize warn "0 passed" depth=0
-    url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[]
+    url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[]
 == one offer
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize ok "1 passed" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
 == only fabricated
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize warn "0 passed · 1 need review" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody]
 == one good one fabricated
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize warn "1 passed · 1 need review" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]] issues=[offer/normalize/offer_ungrounded/Nobody]
 == stale year
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/2021-offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/2021-offers outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/2021-offers outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/2021-offers outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/2021-offers outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize warn "1 passed · stale 2021 source" depth=0
-    url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books] issues=[field/normalize/stale_year/Example Booksyear] preview=103
-final url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books] issues=[field/normalize/stale_year/Example Booksyear]
+    url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books] issues=[field/normalize/stale_year/Example Booksyear] preview=89
+final url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books] issues=[field/normalize/stale_year/Example Booksyear]
 == focused child
 verify_url running "fetching publisher.example" depth=1
 verify_url ok "200 OK · publisher.example" depth=1
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="Example Books" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=1
-extract ok "0.1 KB · 5884656f" depth=1
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="Example Books" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=1
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="Example Books" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=1
 verify_content ok "jev · roundup · 90%" depth=1
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="Example Books" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=1
 normalize ok "1 passed" depth=1
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[Example Books/incomplete[year]] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[Example Books/incomplete[year]] issues=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="Example Books" err="" candidates=[Example Books/incomplete[year]] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="Example Books" err="" candidates=[Example Books/incomplete[year]] issues=[]
 == gate bypass
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content ok "human override · gate bypassed" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=human_override/override hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize ok "1 passed" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
 == cached
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f (cached)" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
+extract ok "0.1 KB · c045331a (cached)" depth=0
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
 verify_content ok "cached · unchanged" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
 normalize ok "cached · 1 candidate(s)" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[]
 == unstated field
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize ok "1 passed" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[field/normalize/field_unstated/Example Booksvalid_from] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[field/normalize/field_unstated/Example Booksvalid_from]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[field/normalize/field_unstated/Example Booksvalid_from] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[field/normalize/field_unstated/Example Booksvalid_from]
 == malformed neighbor
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "0.1 KB · 5884656f" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+extract ok "0.1 KB · c045331a" depth=0
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] issues=[] preview=103
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[] issues=[] preview=89
 normalize running "Claude normalizing offers" depth=0
 normalize warn "1 passed · 1 unreadable" depth=0
-    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[offer/normalize/offer_malformed/] preview=103
-final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[offer/normalize/offer_malformed/]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[offer/normalize/offer_malformed/] preview=89
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=c045331a bytes=89 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] issues=[offer/normalize/offer_malformed/]
 == section rejected
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "3.6 KB · b1b2ebc8" depth=0
-    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
+extract ok "3.6 KB · 09719d79" depth=0
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=09719d79 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
+    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
 normalize running "Claude normalizing offers" depth=0
 normalize warn "1 passed · 1 need review" depth=0
-    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]] issues=[offer/normalize/offer_ungrounded/Bad Diner] preview=1000
-final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]] issues=[offer/normalize/offer_ungrounded/Bad Diner]
+    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]] issues=[offer/normalize/offer_ungrounded/Bad Diner] preview=1000
+final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]] issues=[offer/normalize/offer_ungrounded/Bad Diner]
 == section call fails
 verify_url running "fetching publisher.example" depth=0
 verify_url ok "200 OK · publisher.example" depth=0
     url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] issues=[] preview=0
 extract running "parsing HTML → cleaned_text" depth=0
-extract ok "3.6 KB · b1b2ebc8" depth=0
-    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
+extract ok "3.6 KB · 09719d79" depth=0
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=09719d79 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
 verify_content running "running System 1 intent gate" depth=0
 verify_content ok "jev · roundup · 90%" depth=0
-    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
+    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[] issues=[] preview=1000
 normalize running "Claude normalizing offers" depth=0
 normalize warn "1 passed · 1 section problem(s)" depth=0
-    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]] issues=[section/normalize/section_failed/] preview=1000
-final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]] issues=[section/normalize/section_failed/]
+    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]] issues=[section/normalize/section_failed/] preview=1000
+final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=09719d79 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]] issues=[section/normalize/section_failed/]

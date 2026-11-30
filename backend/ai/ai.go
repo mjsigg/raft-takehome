@@ -48,6 +48,55 @@ type SourceGate interface {
 	CheckSourceRelevance(ctx context.Context, pageURL, pageText string) (SourceGateResult, error)
 }
 
+// OfferJudge is the System 1 check on one extracted offer. Judging meaning is a model's job; that
+// the evidence is on the page is checked in code.
+type OfferJudge interface {
+	JudgeOffer(ctx context.Context, offer OfferClaim) (OfferJudgment, error)
+}
+
+// OfferClaim is what an extraction says, beside the page text it rests on.
+type OfferClaim struct {
+	Merchant string `json:"merchant"`
+	Offer    string `json:"offer"`
+	Quote    string `json:"quote"`
+	PageText string `json:"page_text"`
+}
+
+// OfferJudgment holds calibrated probabilities between 0 and 1.
+type OfferJudgment struct {
+	RightMerchant float64 `json:"right_merchant"`
+	VeteransOffer float64 `json:"veterans_offer"`
+	Supported     float64 `json:"supported"`
+}
+
+type OfferProblem string
+
+const (
+	ProblemMerchant    OfferProblem = "wrong_merchant"
+	ProblemNotAnOffer  OfferProblem = "not_a_veterans_day_offer"
+	ProblemUnsupported OfferProblem = "claim_not_supported"
+)
+
+// OfferGates are the lowest scores that pass.
+type OfferGates struct {
+	Hold        float64 // merchant and Veterans Day answers below this go to review
+	SupportWarn float64 // a support answer below this is shown as a warning
+	SupportHold float64 // a support answer below this goes to review
+}
+
+// Review returns why a person must review the offer, or "". The weakest answer wins.
+func (j OfferJudgment) Review(g OfferGates) OfferProblem {
+	switch {
+	case j.RightMerchant < g.Hold && j.RightMerchant <= j.VeteransOffer:
+		return ProblemMerchant
+	case j.VeteransOffer < g.Hold:
+		return ProblemNotAnOffer
+	case j.Supported < g.SupportHold:
+		return ProblemUnsupported
+	}
+	return ""
+}
+
 type SourceGateResult struct {
 	Relevant   bool     `json:"relevant"`
 	Confidence float64  `json:"confidence"`
@@ -121,6 +170,7 @@ type Service struct {
 	Grader          Grader
 	Planner         Planner
 	SourceGate      SourceGate
+	OfferJudge      OfferJudge // nil without a Jev key
 	Extractor       *ClaudeClient
 	GraderProvider  Provider
 	PlannerProvider Provider
@@ -160,6 +210,7 @@ func NewService(cfg config.Config) (Service, error) {
 		}
 		svc.Grader = jev
 		svc.SourceGate = jev
+		svc.OfferJudge = jev
 		svc.GraderProvider = ProviderJev
 	}
 	if cfg.Secrets.AnthropicAPIKey != "" {

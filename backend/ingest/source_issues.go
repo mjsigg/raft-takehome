@@ -23,6 +23,9 @@ const (
 	IssueSectionsSkipped  IssueCode = "sections_skipped"
 	IssueOfferMalformed   IssueCode = "offer_malformed"
 	IssueOfferUngrounded  IssueCode = "offer_ungrounded"
+	IssueOfferDoubted     IssueCode = "offer_doubted"
+	IssueOfferWeakSupport IssueCode = "offer_weak_support"
+	IssueOfferNotJudged   IssueCode = "offer_not_judged"
 	IssueFieldUnstated    IssueCode = "field_unstated"
 	IssueStaleYear        IssueCode = "stale_year"
 )
@@ -37,11 +40,11 @@ type SourceIssue struct {
 	Detail   string     `json:"detail"`
 }
 
-// partialExtraction reports whether some of the page was never read, so the result must not be
+// partialExtraction reports whether some of the page was never read or judged, so the result must not be
 // reused as if it were complete.
 func partialExtraction(issues []SourceIssue) bool {
 	for _, issue := range issues {
-		if issue.Level == IssueSection {
+		if issue.Level == IssueSection || issue.Code == IssueOfferNotJudged {
 			return true
 		}
 	}

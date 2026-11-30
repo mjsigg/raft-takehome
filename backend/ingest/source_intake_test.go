@@ -109,7 +109,7 @@ func TestSourcePageChecks(t *testing.T) {
 						!json.Valid(schema) || (!strings.Contains(text, cafeExcerpt) && !strings.Contains(text, shopExcerpt)) {
 						t.Fatal("expected cleaned page text and a strict extraction contract")
 					}
-					return json.RawMessage(tc.response), nil
+					return citing(json.RawMessage(tc.response), text), nil
 				})
 			}
 			doc := checkPublicSource(context.Background(), client, target, nil, extractor, 96<<10, SourceOptions{Limits: testLimits}, nil)

@@ -90,6 +90,8 @@ type AIConfig struct {
 	MaxOutputTokens          int      `yaml:"max_output_tokens" json:"max_output_tokens"`
 	ThinkingBudgetTokens     int      `yaml:"thinking_budget_tokens" json:"thinking_budget_tokens"`
 	DefaultConfidenceGate    float64  `yaml:"default_confidence_gate" json:"default_confidence_gate"`
+	OfferGate                float64  `yaml:"offer_gate" json:"offer_gate"`
+	SupportHold              float64  `yaml:"support_hold" json:"support_hold"`
 }
 
 type IngestConfig struct {
@@ -134,6 +136,9 @@ type AppConfig struct {
 	Timezone      string `yaml:"timezone" json:"timezone"`
 	SeedOnStartup bool   `yaml:"seed_on_startup" json:"seed_on_startup"`
 	SeedPath      string `yaml:"seed_path" json:"seed_path"`
+	// Username is recorded on human overrides. The app has no login, so it names whoever runs the
+	// server. APP_USERNAME replaces it.
+	Username string `yaml:"username" json:"username"`
 }
 
 // Secrets holds sensitive runtime credentials loaded exclusively from environment variables.
@@ -232,6 +237,12 @@ func Load(path, overlayPath string) (Config, error) {
 	if cfg.AI.ThinkingBudgetTokens > 0 && cfg.AI.MaxOutputTokens <= cfg.AI.ThinkingBudgetTokens {
 		return Config{}, fmt.Errorf("config.Load: ai.max_output_tokens (%d) must exceed ai.thinking_budget_tokens (%d)", cfg.AI.MaxOutputTokens, cfg.AI.ThinkingBudgetTokens)
 	}
+	if cfg.AI.OfferGate <= 0 || cfg.AI.OfferGate >= 1 {
+		return Config{}, fmt.Errorf("config.Load: ai.offer_gate must be between 0 and 1, got %f", cfg.AI.OfferGate)
+	}
+	if cfg.AI.SupportHold < 0 || cfg.AI.SupportHold > cfg.AI.OfferGate {
+		return Config{}, fmt.Errorf("config.Load: ai.support_hold must be between 0 and ai.offer_gate, got %f", cfg.AI.SupportHold)
+	}
 	if cfg.AI.DefaultConfidenceGate < 0 || cfg.AI.DefaultConfidenceGate > 1 {
 		return Config{}, fmt.Errorf("config.Load: ai.default_confidence_gate must be between 0 and 1, got %f", cfg.AI.DefaultConfidenceGate)
 	}
@@ -313,6 +324,13 @@ func Load(path, overlayPath string) (Config, error) {
 	}
 	if cfg.App.SeedOnStartup && strings.TrimSpace(cfg.App.SeedPath) == "" {
 		return Config{}, fmt.Errorf("config.Load: app.seed_path is required when app.seed_on_startup is true")
+	}
+
+	if username := strings.TrimSpace(os.Getenv("APP_USERNAME")); username != "" {
+		cfg.App.Username = username
+	}
+	if len(cfg.App.Username) > 80 || strings.ContainsAny(cfg.App.Username, " \t\r\n") {
+		return Config{}, fmt.Errorf("config.Load: app.username must be one word of at most 80 characters, got %q", cfg.App.Username)
 	}
 
 	// Secrets preflight checks.

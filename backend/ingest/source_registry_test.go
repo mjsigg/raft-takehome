@@ -32,10 +32,10 @@ func TestSourceDocumentRegistry(t *testing.T) {
 	}
 	const canonical = "https://publisher.example/document"
 	doc := SourceDocument{CanonicalURL: canonical, OriginalURL: canonical + "#original", Publisher: "publisher.example"}
-	page := "Example Café offers veterans a complimentary coffee on November 11, 2026 at participating cafés. Proof of service is required."
-	candidates, _, err := extractSourceCandidates(ctx, sourceFixtureExtractor(func(context.Context, string, string, json.RawMessage) (json.RawMessage, error) {
-		return model, nil
-	}), page, doc, SourceOptions{Limits: testLimits}, nil)
+	_, blocks := parseBlocks(t, "<main><p>Example Café offers veterans a complimentary coffee on November 11, 2026 at participating cafés. Proof of service is required.</p></main>")
+	candidates, _, err := extractCitedCandidates(ctx, sourceFixtureExtractor(func(_ context.Context, _, text string, _ json.RawMessage) (json.RawMessage, error) {
+		return citing(model, text), nil
+	}), blocks, doc, SourceOptions{Limits: testLimits})
 	if err != nil {
 		t.Fatal(err)
 	}

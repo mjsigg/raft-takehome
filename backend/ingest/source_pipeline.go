@@ -64,7 +64,7 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	if stop != nil {
 		return report.stop(StageExtract, *stop)
 	}
-	doc.ContentHash, doc.CleanedText = text.hash, text.cleaned
+	doc.ContentHash, doc.CleanedText, doc.Blocks = text.hash, text.cleaned, text.blocks
 	size := fmt.Sprintf("%.1f KB · %s", float64(len(text.cleaned))/1024.0, text.hash[:8])
 
 	// An unchanged page reuses its last result instead of paying for Jev and Claude again.
@@ -85,6 +85,15 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	if opts.BypassGate {
 		confidence := 1.0
 		doc.GateProvider, doc.GateConfidence, doc.GateKind = gateHumanOverride, &confidence, "override"
+		if o := opts.PageOverride; o != nil {
+			record := *o
+			if c := opts.CachedDoc; c != nil && c.Override != nil {
+				record.Problem = c.Override.Problem // overridden again before a new page check
+			} else if c != nil && c.GateKind != "" && c.GateConfidence != nil {
+				record.Problem = fmt.Sprintf("page check said %s (%.2f)", c.GateKind, *c.GateConfidence)
+			}
+			doc.Override = &record
+		}
 		report.end(StageVerifyContent, StageOK, "human override · gate bypassed")
 	} else if gate != nil {
 		report.begin(StageVerifyContent, "running System 1 intent gate")
@@ -135,8 +144,7 @@ type sourceText struct {
 	year         int // the year the page covers, or 0 when unknown
 	cleaned      string
 	hash         string
-	sections     []PageSection
-	anchors      []pageAnchor
+	blocks       []Block
 }
 
 // extractText returns the metadata it found even when the text itself is unusable.
@@ -180,13 +188,11 @@ func extractText(ctx context.Context, client *http.Client, page publicSourcePage
 		main = article
 	}
 
-	out.cleaned = visibleNodeText(main)
+	out.cleaned, out.blocks = visibleNodeText(main), PageBlocks(main, page.url)
 	if isYouTubeURL(page.url) {
 		if transcript, ok := extractYouTubeText(ctx, client, string(page.body), maxCaptionBytes); ok {
-			out.cleaned = transcript
+			out.cleaned, out.blocks = transcript, textBlocks(transcript)
 		}
-	} else {
-		out.sections = extractPageSections(main)
 	}
 	if maxInputBytes <= 0 {
 		maxInputBytes = defaultMaxInputBytes
@@ -197,10 +203,13 @@ func extractText(ctx context.Context, client *http.Client, page publicSourcePage
 			code:    IssueUnusableText,
 			err:     fmt.Errorf("page text is empty or over the %d-byte budget", maxInputBytes)}
 	}
-	sum := sha256.Sum256([]byte(out.cleaned))
-	out.hash = hex.EncodeToString(sum[:])
+	// Saved citations point at blocks, so a page is unchanged only if its blocks are.
+	sum := sha256.New()
+	for _, b := range out.blocks {
+		fmt.Fprintf(sum, "%s %s\n", b.Kind, b.Text)
+	}
+	out.hash = hex.EncodeToString(sum.Sum(nil))
 	out.year = detectDocumentYear(out.canonicalURL, article, out.modifiedAt)
-	out.anchors = extractPageAnchors(main, page.url)
 	return out, nil
 }
 
@@ -258,12 +267,13 @@ type normalizedOffers struct {
 
 // normalizeOffers extracts grounded offers, then fills or flags their year from the page.
 func normalizeOffers(ctx context.Context, extractor SourceExtractor, text sourceText, doc SourceDocument, opts SourceOptions) (normalizedOffers, *stageStop) {
-	opts.Sections = text.sections
-	candidates, issues, err := extractSourceCandidates(ctx, extractor, text.cleaned, doc, opts, text.anchors)
+	candidates, issues, err := extractCitedCandidates(ctx, extractor, text.blocks, doc, opts)
 	if err != nil {
 		slog.Warn("source extraction failed", "url", doc.CanonicalURL, "error", err)
 		return normalizedOffers{issues: issues}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "extraction error", code: IssueExtractionFailed, err: err}
 	}
+
+	issues = append(issues, judgeOffers(ctx, candidates, text.cleaned, opts)...)
 
 	currentYear := time.Now().UTC().Year()
 	for i := range candidates {

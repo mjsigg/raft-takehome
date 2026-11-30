@@ -47,6 +47,7 @@ type Listing struct {
 	BusinessID   BusinessID    `json:"business_id"`
 	LocationID   *string       `json:"location_id,omitempty"`
 	Year         Year          `json:"year"`
+	OfferKey     string        `json:"offer_key"` // tells apart a business's offers in one year
 	OfferSummary string        `json:"offer_summary"`
 	TimeWindow   TimeWindow    `json:"time_window"`
 	Fulfillment  Fulfillment   `json:"fulfillment"`
@@ -55,6 +56,7 @@ type Listing struct {
 	Status        ListingStatus `json:"status"`
 	AIVerified    bool          `json:"ai_verified"`
 	HumanVerified bool          `json:"human_verified"`
+	HumanOverride *Override     `json:"human_override,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 }
@@ -107,6 +109,7 @@ type NavigatorDeal struct {
 	Status        ListingStatus `json:"status"`
 	AIVerified    bool          `json:"ai_verified"`
 	HumanVerified bool          `json:"human_verified"`
+	HumanOverride *Override     `json:"human_override,omitempty"`
 	EvidenceURL   string        `json:"evidence_url,omitempty"`
 	SourceName    string        `json:"source_name,omitempty"`
 }
@@ -212,10 +215,34 @@ func ParseLocation(in LocationInput) (Location, error) {
 	}, nil
 }
 
+// Override records that a person overrode a check. The server sets Username and At; the browser
+// supplies only the reason.
+type Override struct {
+	Reason   string    `json:"reason"`
+	Username string    `json:"username"`
+	At       time.Time `json:"at"`
+	Problem  string    `json:"problem"` // what the check said
+}
+
+func ParseOverride(reason, username, problem string, at time.Time) (Override, error) {
+	reason, username = strings.TrimSpace(reason), strings.TrimSpace(username)
+	if username == "" {
+		return Override{}, fmt.Errorf("%w: the server has no username, so nothing can be overridden", ErrInvalidInput)
+	}
+	if reason == "" || len(reason) > 500 {
+		return Override{}, fmt.Errorf("%w: override_reason is required (500 characters at most)", ErrInvalidInput)
+	}
+	return Override{Reason: reason, Username: username, At: at.UTC(), Problem: problem}, nil
+}
+
+// MainOffer is the key of a listing that does not say which of a business's offers it is.
+const MainOffer = "main"
+
 type ListingInput struct {
 	BusinessID   string  `json:"business_id"`
 	LocationID   *string `json:"location_id,omitempty"`
 	Year         int     `json:"year"`
+	OfferKey     string  `json:"offer_key,omitempty"`
 	OfferSummary string  `json:"offer_summary"`
 	TimeWindow   string  `json:"time_window"`
 	Fulfillment  string  `json:"fulfillment"`
@@ -238,6 +265,10 @@ func ParseListing(in ListingInput) (Listing, error) {
 	summary := strings.TrimSpace(in.OfferSummary)
 	if summary == "" {
 		return Listing{}, fmt.Errorf("offer_summary is required")
+	}
+	offerKey := strings.TrimSpace(in.OfferKey)
+	if offerKey == "" {
+		offerKey = MainOffer
 	}
 	timeWindow, err := ParseTimeWindow(in.TimeWindow)
 	if err != nil {
@@ -263,6 +294,7 @@ func ParseListing(in ListingInput) (Listing, error) {
 		BusinessID:   businessID,
 		LocationID:   in.LocationID,
 		Year:         year,
+		OfferKey:     offerKey,
 		OfferSummary: summary,
 		TimeWindow:   timeWindow,
 		Fulfillment:  fulfillment,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 const SOURCE_ENDPOINT = '/api/source-documents';
 
@@ -21,6 +21,8 @@ type SourceCandidate = {
   state?: 'complete' | 'incomplete' | 'error';
   missing_fields?: string[];
   error?: string;
+  warning?: string;
+  overridable?: boolean;
   already_in_db?: boolean;
   listing: {
     observed_merchant: string;
@@ -42,6 +44,7 @@ type SourceCandidate = {
     excerpt: string;
   };
   detail_url?: string;
+  citations?: { merchant_blocks: string[]; offer_blocks: string[]; detail_blocks: string[] | null };
 };
 
 type SourcePrompts = {
@@ -74,6 +77,7 @@ type SourceDocument = {
   gate_provider?: string;
   gate_confidence?: number | null;
   gate_kind?: string;
+  human_override?: { reason: string; username: string; at: string; problem: string };
   content_hash?: string;
   content_bytes?: number;
   text_preview?: string;
@@ -97,7 +101,11 @@ type IntakeSettings = {
   timezone: string;
   stream_silence_seconds: number;
   child_links_per_run: number;
+  username: string;
 };
+
+// The server's username, recorded on overrides.
+const UsernameContext = createContext('');
 
 type SourceList = {
   enabled: boolean;
@@ -483,6 +491,8 @@ function CompareCandidateCard({
   const [year, setYear] = useState<number>(candidate.listing.year ?? 2026);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'dismissed' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const username = useContext(UsernameContext);
   const [childBusy, setChildBusy] = useState(false);
   const [childError, setChildError] = useState('');
   const [childDoc, setChildDoc] = useState<SourceDocument | null>(null);
@@ -569,6 +579,7 @@ function CompareCandidateCard({
           category,
           year,
           status: 'active',
+          ...(needsOverride ? { override_reason: overrideReason.trim() } : {}),
         }),
       });
       if (!response.ok) {
@@ -588,15 +599,23 @@ function CompareCandidateCard({
   const locked = status === 'saving' || status === 'saved';
 
   const isErrorCard = candidate.state === 'error';
+  const blocked = isErrorCard && !candidate.overridable;
+  // Vouching for an offer takes a reason; the server records the username and date.
+  const needsOverride =
+    isErrorCard ||
+    businessName !== candidate.listing.observed_merchant ||
+    offerSummary !== candidate.listing.offer_summary;
+  const overrideMissing = needsOverride && overrideReason.trim() === '';
 
   return (
     <div className={`tui-candidate${isErrorCard ? ' tui-candidate--error' : ''}`}>
       {isErrorCard && (
         <div className="tui-card-err-banner">
           <span className="tui-mark tui-mark-fail">✕</span>
-          <span>Grounding error: {candidate.error || 'failed validation'} — inspect excerpt &amp; edit fields below to fix &amp; promote</span>
+          <span>Needs review: {candidate.error || 'failed validation'} — {blocked ? 'its evidence is not on the page, so it cannot be overridden' : 'a person can vouch for it with a reason'}</span>
         </div>
       )}
+      {!isErrorCard && candidate.warning && <p className="tui-warn-line">! {candidate.warning}</p>}
       <div className="tui-candidate-head">
         <div className="tui-candidate-title">
           <input
@@ -719,8 +738,27 @@ function CompareCandidateCard({
           {status !== 'saved' && (
             <button type="button" className="tui-dismiss-btn" disabled={locked} onClick={() => setStatus('dismissed')}>Dismiss</button>
           )}
-          <button type="button" className="tui-promote-btn" disabled={locked} onClick={() => void promote()}>
-            {status === 'saved' ? 'Promoted ✓' : status === 'saving' ? 'Promoting…' : isErrorCard ? 'Fix & Promote' : 'Verify & Promote'}
+          {needsOverride && !blocked && status !== 'saved' && (
+            <>
+            <input
+              className="tui-override-input"
+              aria-label="Why this offer is right"
+              placeholder="why is this right? (required)"
+              maxLength={500}
+              value={overrideReason}
+              disabled={locked}
+              onChange={e => setOverrideReason(e.target.value)}
+            />
+            <span className="tui-dim">Overriding as {username}</span>
+            </>
+          )}
+          <button
+            type="button"
+            className="tui-promote-btn"
+            disabled={locked || blocked || overrideMissing}
+            onClick={() => void promote()}
+          >
+            {status === 'saved' ? 'Promoted ✓' : status === 'saving' ? 'Promoting…' : needsOverride ? 'Override & Promote' : 'Verify & Promote'}
           </button>
         </div>
       </div>
@@ -822,6 +860,7 @@ function PromoteCandidateList({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState('');
   const [bulkError, setBulkError] = useState('');
+  const [addedOffers, setAddedOffers] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     const existing = new Set(
@@ -832,6 +871,7 @@ function PromoteCandidateList({
       .filter(idx => idx >= 0);
     setFilter('pending');
     setPromoted(existing);
+    setAddedOffers(new Set());
     setSelected(new Set(freshReady));
     setBulkProgress('');
     setBulkError('');
@@ -855,6 +895,35 @@ function PromoteCandidateList({
       else next.add(idx);
       return next;
     });
+  }
+
+  // This business already has an offer. Only a person can say this one is different.
+  async function addAnotherOffer(idx: number) {
+    const listing = doc.candidates[idx].listing;
+    setBulkError('');
+    try {
+      const res = await fetch(`${SOURCE_ENDPOINT}/${encodeURIComponent(doc.id)}/promote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidate_index: idx,
+          id_required: inferDefaultIDProof(listing.requires_id, listing.id_proof),
+          scope: listing.scope ?? defaultScope,
+          category: listing.category ?? 'food_drink',
+          year: listing.year ?? 2026,
+          status: 'active',
+          another_offer: true,
+        }),
+      });
+      if (res.ok) {
+        setAddedOffers(prev => new Set(prev).add(idx));
+        return;
+      }
+      const problem: { error?: string } = await res.json().catch(() => ({}));
+      setBulkError(problem.error || 'Could not add the offer.');
+    } catch {
+      setBulkError('Network error adding the offer.');
+    }
   }
 
   async function promoteAllSelected() {
@@ -963,7 +1032,7 @@ function PromoteCandidateList({
         <div className="tui-partition tui-partition--warn">
           <div className="tui-partition-head">
             <span className="tui-partition-title tui-partition-title--warn">
-              Needs Review · Manual Fix &amp; Promote ({visibleReview.length})
+              Needs Review · Override &amp; Promote ({visibleReview.length})
             </span>
             <span className="tui-mark tui-mark-warn">!</span>
           </div>
@@ -1031,12 +1100,39 @@ function PromoteCandidateList({
                   {' · '}
                   <span className="tui-dim">{doc.candidates[idx].listing.offer_summary}</span>
                 </span>
-                <span className="tui-mark-ok">In DB ✓</span>
+                {doc.candidates[idx].citations && !doc.candidates[idx].error && !addedOffers.has(idx) && (
+                  <button type="button" className="tui-link-btn" disabled={bulkBusy} onClick={() => void addAnotherOffer(idx)}>
+                    Add as another offer
+                  </button>
+                )}
+                <span className="tui-mark-ok">{addedOffers.has(idx) ? 'Added ✓' : 'In DB ✓'}</span>
               </div>
             ))}
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+function PageOverride({ busy, onOverride }: { busy: boolean; onOverride: (reason: string) => void }) {
+  const username = useContext(UsernameContext);
+  const [reason, setReason] = useState('');
+  return (
+    <>
+      <input
+        className="tui-override-input"
+        aria-label="Why read this page anyway"
+        placeholder="why read it anyway? (required)"
+        maxLength={500}
+        value={reason}
+        disabled={busy}
+        onChange={e => setReason(e.target.value)}
+      />
+      <span className="tui-dim">as {username}</span>
+      <button type="button" className="tui-promote-btn" disabled={busy || reason.trim() === ''} onClick={() => onOverride(reason.trim())}>
+        Override page check &amp; extract →
+      </button>
     </>
   );
 }
@@ -1058,7 +1154,7 @@ function StageInspector({
   timezone: string;
   busy: boolean;
   onDeepCheck: (detailURL: string, merchant: string) => void;
-  onBypassGate: (sourceURL: string) => void;
+  onBypassGate: (sourceURL: string, reason: string) => void;
   onFollowLinks: (sourceURL: string) => void;
   linksPerRun: number;
 }) {
@@ -1144,16 +1240,15 @@ function StageInspector({
           )}
           {doc.outcome === 'irrelevant' && (
             <div className="tui-bulk-bar">
-              <span className="tui-dim">System 1 blocked this page as off-topic. Override to force Claude extraction anyway:</span>
-              <button
-                type="button"
-                className="tui-promote-btn"
-                disabled={busy}
-                onClick={() => onBypassGate(doc.canonical_url)}
-              >
-                Human Override: Bypass Gate &amp; Extract →
-              </button>
+              <span className="tui-dim">System 1 blocked this page as off-topic. An override reads it anyway; each offer is still checked.</span>
+              <PageOverride busy={busy} onOverride={reason => onBypassGate(doc.canonical_url, reason)} />
             </div>
+          )}
+          {doc.human_override && (
+            <p className="tui-warn-line">
+              Overridden by {doc.human_override.username} · {formatTime(doc.human_override.at, timezone)} · {doc.human_override.reason}
+              {doc.human_override.problem && ` (${doc.human_override.problem})`}
+            </p>
           )}
           {doc.gate_provider && (
             <div className="tui-artifact-box">
@@ -1439,7 +1534,7 @@ export function SourceIntake({
     return () => controller.abort();
   }, []);
 
-  async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean; parentID?: string; followLinks?: boolean }) {
+  async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean; overrideReason?: string; parentID?: string; followLinks?: boolean }) {
     const trimmed = rawURL.trim();
     if (busy || !enabled || !settings || !trimmed) return;
     const silenceSeconds = settings.stream_silence_seconds;
@@ -1477,7 +1572,7 @@ export function SourceIntake({
           ...(selectedModel ? { model: selectedModel } : {}),
           ...(opts?.focusMerchant ? { focus_merchant: opts.focusMerchant } : {}),
           ...(opts?.depth ? { depth: opts.depth } : {}),
-          ...(opts?.bypassGate ? { bypass_gate: true } : {}),
+          ...(opts?.bypassGate ? { bypass_gate: true, override_reason: opts.overrideReason ?? '' } : {}),
           ...(opts?.parentID ? { parent_id: opts.parentID } : {}),
           ...(opts?.followLinks ? { follow_links: true } : {}),
         }),
@@ -1996,8 +2091,8 @@ export function SourceIntake({
                 onDeepCheck={(detailURL, merchant) => {
                   void submitURL(detailURL, { focusMerchant: merchant, depth: 1, parentID: activeRun.doc.id });
                 }}
-                onBypassGate={sourceURL => {
-                  void submitURL(sourceURL, { bypassGate: true });
+                onBypassGate={(sourceURL, reason) => {
+                  void submitURL(sourceURL, { bypassGate: true, overrideReason: reason });
                 }}
               />
             ) : activeRun?.status === 'running' ? (
@@ -2018,8 +2113,8 @@ export function SourceIntake({
                     onDeepCheck={(detailURL, merchant) => {
                       void submitURL(detailURL, { focusMerchant: merchant, depth: 1 });
                     }}
-                    onBypassGate={sourceURL => {
-                      void submitURL(sourceURL, { bypassGate: true });
+                    onBypassGate={(sourceURL, reason) => {
+                      void submitURL(sourceURL, { bypassGate: true, overrideReason: reason });
                     }}
                   />
                 ) : (
@@ -2048,7 +2143,8 @@ export function SourceIntake({
       </section>
   );
 
-  if (embedded) return content;
+  const provided = <UsernameContext.Provider value={settings?.username ?? ''}>{content}</UsernameContext.Provider>;
+  if (embedded) return provided;
 
   return (
     <div
@@ -2058,7 +2154,7 @@ export function SourceIntake({
       aria-label="Source intake pipeline"
       onClick={event => { if (event.target === event.currentTarget) onClose?.(); }}
     >
-      {content}
+      {provided}
     </div>
   );
 }

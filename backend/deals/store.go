@@ -116,12 +116,12 @@ func UpsertListing(ctx context.Context, pool *pgxpool.Pool, l Listing) (string, 
 	if l.LocationID == nil {
 		const query = `
 			INSERT INTO deal_listings (
-				business_id, location_id, year, offer_summary,
+				business_id, location_id, year, offer_summary, offer_key,
 				time_window, fulfillment, id_required, hours_note, status,
 				ai_verified, human_verified
 			)
-			VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (business_id, year) WHERE location_id IS NULL DO UPDATE SET
+			VALUES ($1, NULL, $2, $3, $11, $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT (business_id, year, offer_key) WHERE location_id IS NULL DO UPDATE SET
 				offer_summary  = EXCLUDED.offer_summary,
 				time_window    = EXCLUDED.time_window,
 				fulfillment    = EXCLUDED.fulfillment,
@@ -136,17 +136,17 @@ func UpsertListing(ctx context.Context, pool *pgxpool.Pool, l Listing) (string, 
 		err = pool.QueryRow(ctx, query,
 			l.BusinessID, l.Year, l.OfferSummary,
 			l.TimeWindow, l.Fulfillment, l.IDRequired, l.HoursNote, l.Status,
-			l.AIVerified, l.HumanVerified,
+			l.AIVerified, l.HumanVerified, l.OfferKey,
 		).Scan(&id)
 	} else {
 		const query = `
 			INSERT INTO deal_listings (
-				business_id, location_id, year, offer_summary,
+				business_id, location_id, year, offer_summary, offer_key,
 				time_window, fulfillment, id_required, hours_note, status,
 				ai_verified, human_verified
 			)
-			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-			ON CONFLICT (business_id, location_id, year) WHERE location_id IS NOT NULL DO UPDATE SET
+			VALUES ($1, $2::uuid, $3, $4, $12, $5, $6, $7, $8, $9, $10, $11)
+			ON CONFLICT (business_id, location_id, year, offer_key) WHERE location_id IS NOT NULL DO UPDATE SET
 				offer_summary  = EXCLUDED.offer_summary,
 				time_window    = EXCLUDED.time_window,
 				fulfillment    = EXCLUDED.fulfillment,
@@ -161,7 +161,7 @@ func UpsertListing(ctx context.Context, pool *pgxpool.Pool, l Listing) (string, 
 		err = pool.QueryRow(ctx, query,
 			l.BusinessID, *l.LocationID, l.Year, l.OfferSummary,
 			l.TimeWindow, l.Fulfillment, l.IDRequired, l.HoursNote, l.Status,
-			l.AIVerified, l.HumanVerified,
+			l.AIVerified, l.HumanVerified, l.OfferKey,
 		).Scan(&id)
 	}
 	if err != nil {
@@ -199,6 +199,7 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			d.status,
 			d.ai_verified,
 			d.human_verified,
+			d.human_override,
 			COALESCE(ev.evidence_url, ''),
 			COALESCE(ev.source_name, '')
 		FROM deal_listings d
@@ -215,7 +216,7 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 		) ev ON true
 		WHERE d.year = $2
 		  AND ($1 = '' OR l.metro = $1 OR (l.id IS NULL AND b.scope = 'national_franchise'))
-		ORDER BY b.name, COALESCE(l.address, '')`
+		ORDER BY b.name, COALESCE(l.address, ''), d.offer_summary`
 
 	rows, err := pool.Query(ctx, query, metro, year)
 	if err != nil {
@@ -233,13 +234,14 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			rowYear                                                           int
 			summary, windowRaw, fulfillRaw, idReqRaw, hours, st               string
 			aiVerified, humanVerified                                         bool
+			override                                                          *Override
 			evidenceURL, sourceName                                           string
 		)
 		if err := rows.Scan(
 			&listingID, &locID, &bizIDRaw, &bizName, &scopeRaw, &catRaw, &websiteURL, &socials,
 			&rowMetro, &addr, &city, &state, &phone, &lat, &lon,
 			&rowYear, &summary, &windowRaw, &fulfillRaw, &idReqRaw, &hours, &st,
-			&aiVerified, &humanVerified, &evidenceURL, &sourceName,
+			&aiVerified, &humanVerified, &override, &evidenceURL, &sourceName,
 		); err != nil {
 			return nil, fmt.Errorf("deals.ListNavigatorDeals scan: %w", err)
 		}
@@ -317,6 +319,7 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			Status:        status,
 			AIVerified:    aiVerified,
 			HumanVerified: humanVerified,
+			HumanOverride: override,
 			EvidenceURL:   evidenceURL,
 			SourceName:    sourceName,
 		})

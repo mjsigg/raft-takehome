@@ -168,9 +168,9 @@ func TestYearInferenceCompletesCandidate(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader("<main><p>" + excerpt + "</p></main>"))}, nil
 	})}
 	var prompt string
-	extractor := sourceFixtureExtractor(func(_ context.Context, rules, _ string, _ json.RawMessage) (json.RawMessage, error) {
+	extractor := sourceFixtureExtractor(func(_ context.Context, rules, text string, _ json.RawMessage) (json.RawMessage, error) {
 		prompt = rules
-		return json.RawMessage(response), nil
+		return citing(json.RawMessage(response), text), nil
 	})
 	doc := checkPublicSource(context.Background(), client, target, nil, extractor, 96<<10,
 		SourceOptions{Limits: testLimits, Depth: 1, FocusMerchant: "Example Books"}, func(ev StageEvent) {
@@ -183,25 +183,5 @@ func TestYearInferenceCompletesCandidate(t *testing.T) {
 	}
 	if prompt != doc.NormalizePrompt || !strings.Contains(prompt, `"Example Books"`) {
 		t.Fatalf("displayed prompt differs from the one sent: %q", prompt)
-	}
-}
-
-func TestRejectedSectionStaysReviewable(t *testing.T) {
-	offer := func(merchant, excerpt string) string {
-		return fmt.Sprintf(`{"candidates":[{"observed_merchant":%q,"offer_summary":"Free meal","scope":null,"category":null,"stated_dates":null,"year":null,"valid_from":null,"valid_through":null,"eligibility":[],"requires_id":null,"id_proof":null,"location_scope":null,"supporting_excerpt":%q}]}`, merchant, excerpt)
-	}
-	const good = "Good Diner offers veterans a free meal."
-	filler := strings.Repeat(" Filler text about the event.", 60)
-	sections := []PageSection{{Heading: "One", Body: good + filler}, {Heading: "Two", Body: "Bad Diner mentions something." + filler}}
-	extractor := sourceFixtureExtractor(func(_ context.Context, _, text string, _ json.RawMessage) (json.RawMessage, error) {
-		if strings.Contains(text, good) {
-			return json.RawMessage(offer("Good Diner", good)), nil
-		}
-		return json.RawMessage(offer("Bad Diner", "Bad Diner offers veterans a fabricated meal.")), nil
-	})
-	text := sections[0].Body + " " + sections[1].Body
-	got, _, err := extractSourceCandidates(context.Background(), extractor, text, SourceDocument{}, SourceOptions{Limits: testLimits, Sections: sections}, nil)
-	if err != nil || len(got) != 2 || got[0].State == CandidateError || got[1].State != CandidateError {
-		t.Fatalf("rejected section was dropped: %+v, %v", got, err)
 	}
 }

@@ -39,6 +39,10 @@ ai:
   max_output_tokens: 8192
   thinking_budget_tokens: 0
   default_confidence_gate: 0.75
+  # Jev answers on an extracted offer. Merchant or Veterans Day below offer_gate goes to review.
+  # Support below offer_gate only warns, and below support_hold goes to review.
+  offer_gate: 0.5
+  support_hold: 0.2
 
 ingest:
   # A submission and its child runs; a child run; saving a finished run.
@@ -78,5 +82,7 @@ ingest:
 app:
   current_year: 2026
   timezone: UTC
+  # Recorded on human overrides. `make` sets APP_USERNAME to the computer account.
+  username: local-reviewer
   seed_on_startup: false
   seed_path: ../data/seed_deals.json

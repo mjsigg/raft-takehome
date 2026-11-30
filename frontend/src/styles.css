@@ -863,6 +863,17 @@ li.place-row:not(.place-row--group):hover { background: #f4faf7; }
 }
 .tui-promote-btn:hover:not(:disabled) { background: #2ea043; }
 .tui-promote-btn:disabled { opacity: 0.55; cursor: default; }
+.tui-warn-line { margin: 0 0 6px; color: #e3b341; font-size: 0.82rem; }
+.tui-override-input {
+  min-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  background: #0d1117;
+  color: #c9d1d9;
+  font: inherit;
+  font-size: 0.82rem;
+}
 .tui-raw-json summary { color: #8b949e; cursor: pointer; font-size: 0.82rem; }
 .tui-raw-json pre, .tui-artifact-box pre {
   margin: 6px 0 0;

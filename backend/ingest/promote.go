@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +50,9 @@ type PromoteInput struct {
 	TimeWindow       string                `json:"time_window,omitempty"`
 	Fulfillment      string                `json:"fulfillment,omitempty"`
 	Status           string                `json:"status,omitempty"`
+	OverrideReason   string                `json:"override_reason,omitempty"`
+	Username         string                `json:"-"`                       // set by the server
+	AnotherOffer     bool                  `json:"another_offer,omitempty"` // the reviewer says it differs from this business's saved offers
 	Location         *PromoteLocationInput `json:"location,omitempty"`
 }
 
@@ -59,6 +64,9 @@ type PromotedDeal struct {
 	Location         *deals.Location `json:"location,omitempty"`
 	Listing          deals.Listing   `json:"listing"`
 	Evidence         deals.Evidence  `json:"evidence"`
+	Promotion        PromotionRecord `json:"promotion"`
+
+	anotherOffer bool
 }
 
 // PromoteCandidate runs the 3-phase promotion pipeline from a registered source
@@ -68,7 +76,11 @@ func PromoteCandidate(ctx context.Context, pool *pgxpool.Pool, in PromoteInput) 
 	if err != nil {
 		return PromotedDeal{}, err
 	}
-	bundle, err := buildDealFromCandidate(doc, candidate, in)
+	offer, err := ParsePromotable(doc, candidate, in, time.Now())
+	if err != nil {
+		return PromotedDeal{}, err
+	}
+	bundle, err := buildDeal(doc, candidate, offer, in)
 	if err != nil {
 		return PromotedDeal{}, err
 	}
@@ -89,14 +101,14 @@ func loadSourceCandidate(ctx context.Context, pool *pgxpool.Pool, in PromoteInpu
 	err := pool.QueryRow(ctx, `
 		SELECT id::text, canonical_url, original_url, publisher, first_seen_at, last_checked_at,
 		       last_extracted_at, publisher_modified_at, extraction_method,
-		       gate_provider, gate_confidence, gate_kind, outcome, candidates
+		       gate_provider, gate_confidence, gate_kind, outcome, candidates, cleaned_text, blocks
 		FROM source_documents
 		WHERE id = $1::uuid`, id,
 	).Scan(
 		&doc.ID, &doc.CanonicalURL, &doc.OriginalURL, &doc.Publisher,
 		&doc.FirstSeenAt, &doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt,
 		&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
-		&doc.Outcome, &doc.Candidates,
+		&doc.Outcome, &doc.Candidates, &doc.CleanedText, &doc.Blocks,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SourceDocument{}, SourceCandidate{}, fmt.Errorf("%w: %s", ErrSourceNotFound, id)
@@ -110,29 +122,20 @@ func loadSourceCandidate(ctx context.Context, pool *pgxpool.Pool, in PromoteInpu
 	return doc, doc.Candidates[in.CandidateIndex], nil
 }
 
-// 2. Pure transform: parse & validate a SourceCandidate + reviewer inputs into canonical deals structs.
-func buildDealFromCandidate(doc SourceDocument, candidate SourceCandidate, in PromoteInput) (PromotedDeal, error) {
-	if candidate.State == CandidateError {
-		origDates := ""
-		if candidate.Listing.StatedDates != nil {
-			origDates = strings.TrimSpace(*candidate.Listing.StatedDates)
-		}
-		origYear := 0
-		if candidate.Listing.Year != nil {
-			origYear = *candidate.Listing.Year
-		}
-		edited := (strings.TrimSpace(in.BusinessName) != "" && strings.TrimSpace(in.BusinessName) != strings.TrimSpace(candidate.Listing.ObservedMerchant)) ||
-			(strings.TrimSpace(in.OfferSummary) != "" && strings.TrimSpace(in.OfferSummary) != strings.TrimSpace(candidate.Listing.OfferSummary)) ||
-			(strings.TrimSpace(in.HoursNote) != "" && strings.TrimSpace(in.HoursNote) != origDates) ||
-			(in.Year != 0 && in.Year != origYear)
-		if !edited {
-			return PromotedDeal{}, fmt.Errorf("%w: candidate still has unresolved error (%s) — edit the merchant, offer, dates, or year to fix before promoting", deals.ErrInvalidInput, candidate.Error)
-		}
+// 2. Pure transform: a promotable offer and the reviewer's fields become canonical deals structs.
+func buildDeal(doc SourceDocument, candidate SourceCandidate, offer Promotable, in PromoteInput) (PromotedDeal, error) {
+	var listed ObservedListing
+	var excerpt string
+	var override *deals.Override
+	switch o := offer.(type) {
+	case GroundedOffer:
+		listed, excerpt = o.listing, o.excerpt
+	case HumanOverride:
+		listed, excerpt, override = o.listing, o.excerpt, &o.override
+	default:
+		return PromotedDeal{}, fmt.Errorf("%w: offer cannot be promoted", deals.ErrInvalidInput)
 	}
-	name := strings.TrimSpace(in.BusinessName)
-	if name == "" {
-		name = strings.TrimSpace(candidate.Listing.ObservedMerchant)
-	}
+	name := strings.TrimSpace(listed.ObservedMerchant)
 	bizID := strings.TrimSpace(in.BusinessID)
 	if bizID == "" {
 		bizID = slugifyBusinessID(name)
@@ -186,10 +189,7 @@ func buildDealFromCandidate(doc SourceDocument, candidate SourceCandidate, in Pr
 	if status == "" {
 		status = string(deals.StatusUnverified)
 	}
-	offerSummary := strings.TrimSpace(in.OfferSummary)
-	if offerSummary == "" {
-		offerSummary = candidate.Listing.OfferSummary
-	}
+	offerSummary := strings.TrimSpace(listed.OfferSummary)
 	idRequired := inferIDProof(candidate.Listing.RequiresID, candidate.Listing.IDProof)
 	if rawID := strings.TrimSpace(in.IDRequired); rawID != "" {
 		parsedID, err := deals.ParseIDProof(rawID)
@@ -206,18 +206,21 @@ func buildDealFromCandidate(doc SourceDocument, candidate SourceCandidate, in Pr
 	listing, err := deals.ParseListing(deals.ListingInput{
 		BusinessID:    string(business.ID),
 		Year:          yearVal,
+		OfferKey:      OfferKey(doc, candidate),
 		OfferSummary:  offerSummary,
 		TimeWindow:    timeWindow,
 		Fulfillment:   fulfillment,
 		IDRequired:    string(idRequired),
 		HoursNote:     hoursNote,
 		Status:        status,
-		AIVerified:    true,
+		AIVerified:    override == nil,
 		HumanVerified: true,
 	})
 	if err != nil {
 		return PromotedDeal{}, err
 	}
+
+	listing.HumanOverride = override
 
 	sourceType := candidate.Evidence.SourceType
 	if sourceType == "" {
@@ -239,13 +242,15 @@ func buildDealFromCandidate(doc SourceDocument, candidate SourceCandidate, in Pr
 		SourceType:  sourceType,
 		SourceName:  sourceName,
 		EvidenceURL: evidenceURL,
-		Excerpt:     strings.TrimSpace(candidate.Evidence.Excerpt),
+		Excerpt:     strings.TrimSpace(excerpt),
 		ObservedAt:  observedAt,
 	}
 	if evidence.Excerpt == "" {
 		return PromotedDeal{}, fmt.Errorf("%w: candidate evidence excerpt is required", deals.ErrInvalidInput)
 	}
 
+	record := offer.record()
+	record.Warning = candidate.Warning
 	return PromotedDeal{
 		SourceDocumentID: doc.ID,
 		CandidateIndex:   in.CandidateIndex,
@@ -253,6 +258,8 @@ func buildDealFromCandidate(doc SourceDocument, candidate SourceCandidate, in Pr
 		Location:         location,
 		Listing:          listing,
 		Evidence:         evidence,
+		Promotion:        record,
+		anotherOffer:     in.AnotherOffer,
 	}, nil
 }
 
@@ -302,16 +309,20 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 		bundle.Listing.LocationID = &locID
 	}
 
+	if err := checkSeparateOffer(ctx, tx, bundle); err != nil {
+		return PromotedDeal{}, err
+	}
+
 	var listingID string
 	if bundle.Listing.LocationID == nil {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO deal_listings (
-				business_id, location_id, year, offer_summary,
+				business_id, location_id, year, offer_summary, offer_key,
 				time_window, fulfillment, id_required, hours_note, status,
 				ai_verified, human_verified
 			)
-			VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (business_id, year) WHERE location_id IS NULL DO UPDATE SET
+			VALUES ($1, NULL, $2, $3, $11, $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT (business_id, year, offer_key) WHERE location_id IS NULL DO UPDATE SET
 				offer_summary  = EXCLUDED.offer_summary,
 				time_window    = EXCLUDED.time_window,
 				fulfillment    = EXCLUDED.fulfillment,
@@ -325,17 +336,17 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 			bundle.Listing.BusinessID, bundle.Listing.Year, bundle.Listing.OfferSummary,
 			bundle.Listing.TimeWindow, bundle.Listing.Fulfillment,
 			bundle.Listing.IDRequired, bundle.Listing.HoursNote, bundle.Listing.Status,
-			bundle.Listing.AIVerified, bundle.Listing.HumanVerified,
+			bundle.Listing.AIVerified, bundle.Listing.HumanVerified, bundle.Listing.OfferKey,
 		).Scan(&listingID)
 	} else {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO deal_listings (
-				business_id, location_id, year, offer_summary,
+				business_id, location_id, year, offer_summary, offer_key,
 				time_window, fulfillment, id_required, hours_note, status,
 				ai_verified, human_verified
 			)
-			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-			ON CONFLICT (business_id, location_id, year) WHERE location_id IS NOT NULL DO UPDATE SET
+			VALUES ($1, $2::uuid, $3, $4, $12, $5, $6, $7, $8, $9, $10, $11)
+			ON CONFLICT (business_id, location_id, year, offer_key) WHERE location_id IS NOT NULL DO UPDATE SET
 				offer_summary  = EXCLUDED.offer_summary,
 				time_window    = EXCLUDED.time_window,
 				fulfillment    = EXCLUDED.fulfillment,
@@ -349,7 +360,7 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 			bundle.Listing.BusinessID, *bundle.Listing.LocationID, bundle.Listing.Year,
 			bundle.Listing.OfferSummary, bundle.Listing.TimeWindow, bundle.Listing.Fulfillment,
 			bundle.Listing.IDRequired, bundle.Listing.HoursNote, bundle.Listing.Status,
-			bundle.Listing.AIVerified, bundle.Listing.HumanVerified,
+			bundle.Listing.AIVerified, bundle.Listing.HumanVerified, bundle.Listing.OfferKey,
 		).Scan(&listingID)
 	}
 	if err != nil {
@@ -357,11 +368,15 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 	}
 	bundle.Listing.ID = listingID
 	bundle.Evidence.DealListingID = listingID
+	if _, err := tx.Exec(ctx, `UPDATE deal_listings SET human_override = $2 WHERE id = $1::uuid`, listingID, bundle.Listing.HumanOverride); err != nil {
+		return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal human override: %w", err)
+	}
 
 	rawPayload, _ := json.Marshal(struct {
 		SourceDocumentID string `json:"source_document_id"`
 		CandidateIndex   int    `json:"candidate_index"`
-	}{bundle.SourceDocumentID, bundle.CandidateIndex})
+		PromotionRecord
+	}{bundle.SourceDocumentID, bundle.CandidateIndex, bundle.Promotion})
 
 	var evidenceID string
 	if err := tx.QueryRow(ctx, `
@@ -387,6 +402,9 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 	if bundle.CandidateIndex >= 0 && bundle.CandidateIndex < len(doc.Candidates) {
 		c := doc.Candidates[bundle.CandidateIndex]
 		c.State = CandidateComplete
+		if bundle.Listing.HumanOverride != nil {
+			c.Override = bundle.Listing.HumanOverride
+		}
 		c.Error = ""
 		c.MissingFields = nil
 		c.Listing.ObservedMerchant = bundle.Business.Name
@@ -415,6 +433,46 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 		return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal commit: %w", err)
 	}
 	return bundle, nil
+}
+
+// OfferKey identifies an offer by the text of the blocks that state it, so checking the page
+// again finds the same offer. Quotes vary between runs, so those offers share one key.
+func OfferKey(doc SourceDocument, c SourceCandidate) string {
+	if c.Citations == nil {
+		return deals.MainOffer
+	}
+	text := citedText(Citations{Offer: c.Citations.Offer}, doc.Blocks)
+	if text == "" {
+		return deals.MainOffer
+	}
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:8])
+}
+
+// checkSeparateOffer allows a second offer from the same page. From another page it could be the
+// same offer in other words, so the reviewer has to say it is not.
+func checkSeparateOffer(ctx context.Context, tx pgx.Tx, bundle PromotedDeal) error {
+	if bundle.Listing.OfferKey == deals.MainOffer || bundle.anotherOffer {
+		return nil
+	}
+	var other string
+	err := tx.QueryRow(ctx, `
+		SELECT d.offer_summary FROM deal_listings d
+		WHERE d.business_id = $1 AND d.year = $2 AND d.location_id IS NOT DISTINCT FROM $3::uuid
+		  AND NOT EXISTS (SELECT 1 FROM deal_listings same WHERE same.business_id = $1 AND same.year = $2
+		                  AND same.location_id IS NOT DISTINCT FROM $3::uuid AND same.offer_key = $4)
+		  AND (d.offer_key = $5 OR NOT EXISTS (SELECT 1 FROM source_evidence e
+		                  WHERE e.deal_listing_id = d.id AND e.evidence_url = $6))
+		LIMIT 1`,
+		bundle.Listing.BusinessID, bundle.Listing.Year, bundle.Listing.LocationID, bundle.Listing.OfferKey,
+		deals.MainOffer, bundle.Evidence.EvidenceURL).Scan(&other)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("ingest.checkSeparateOffer: %w", err)
+	}
+	return fmt.Errorf("%w: this business already has an offer that may be the same (%q); set another_offer to add this one too", deals.ErrInvalidInput, other)
 }
 
 var nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)

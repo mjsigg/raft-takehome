@@ -92,10 +92,12 @@ type SourceDocument struct {
 	GateProvider        ai.Provider       `json:"gate_provider,omitempty"`
 	GateConfidence      *float64          `json:"gate_confidence,omitempty"`
 	GateKind            string            `json:"gate_kind,omitempty"`
+	Override            *deals.Override   `json:"human_override,omitempty"` // of the page check
 	ContentHash         string            `json:"content_hash,omitempty"`
 	ContentBytes        int               `json:"content_bytes,omitempty"`
 	TextPreview         string            `json:"text_preview,omitempty"`
 	CleanedText         string            `json:"-"`
+	Blocks              []Block           `json:"-"` // what Candidates cite
 	LastError           string            `json:"last_error,omitempty"`
 	Outcome             SourceOutcome     `json:"outcome"`
 	Candidates          []SourceCandidate `json:"candidates"`
@@ -316,7 +318,7 @@ func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *ur
 					childEvent("Child check crashed; see server log.")
 				}
 			}()
-			childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1, ParentID: saved.ID, Limits: opts.Limits}
+			childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1, ParentID: saved.ID, Limits: opts.Limits, Judge: opts.Judge, Gates: opts.Gates}
 			if _, err := CheckPublicSourceStream(ctx, pool, h.target, h.target.String(), gate, extractor, maxInputBytes, childOpts, onEvent); err != nil {
 				slog.Error("child source check failed", "url", h.target.String(), "parent", saved.CanonicalURL, "error", err)
 				childEvent("Child check could not be saved.")
@@ -388,9 +390,9 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 			(canonical_url, original_url, submitted_urls, publisher, first_seen_at, last_checked_at,
 			 last_extracted_at, publisher_modified_at, extraction_method,
 			 gate_provider, gate_confidence, gate_kind, content_hash, cleaned_text, last_error, outcome, candidates,
-			 parent_id, depth, focus_merchant, run_state, issues)
+			 parent_id, depth, focus_merchant, run_state, issues, blocks, human_override)
 		VALUES ($1,$2,ARRAY[$3::text],$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,
-		        (SELECT id FROM source_documents WHERE id::text = $18),$19,$20,$21,$22::jsonb)
+		        (SELECT id FROM source_documents WHERE id::text = $18),$19,$20,$21,$22::jsonb,COALESCE($23::jsonb,'[]'::jsonb),$24::jsonb)
 		ON CONFLICT (canonical_url) DO UPDATE SET
 			submitted_urls = CASE WHEN $3 = ANY(source_documents.submitted_urls)
 			                 THEN source_documents.submitted_urls
@@ -404,6 +406,7 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 			extraction_method = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.extraction_method ELSE source_documents.extraction_method END,
 			gate_provider = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.gate_provider ELSE source_documents.gate_provider END,
 			gate_confidence = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.gate_confidence ELSE source_documents.gate_confidence END,
+			human_override = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.human_override ELSE source_documents.human_override END,
 			gate_kind = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.gate_kind ELSE source_documents.gate_kind END,
 			content_hash = CASE WHEN EXCLUDED.content_hash <> '' AND EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.content_hash ELSE source_documents.content_hash END,
 			cleaned_text = CASE WHEN EXCLUDED.cleaned_text <> '' AND EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.cleaned_text ELSE source_documents.cleaned_text END,
@@ -411,6 +414,8 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 			outcome = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.outcome ELSE source_documents.outcome END,
 			candidates = CASE WHEN EXCLUDED.last_extracted_at IS NOT NULL AND
 			 (source_documents.last_extracted_at IS NULL OR EXCLUDED.last_extracted_at >= source_documents.last_extracted_at) THEN EXCLUDED.candidates ELSE source_documents.candidates END,
+			blocks = CASE WHEN EXCLUDED.last_extracted_at IS NOT NULL AND
+			 (source_documents.last_extracted_at IS NULL OR EXCLUDED.last_extracted_at >= source_documents.last_extracted_at) THEN EXCLUDED.blocks ELSE source_documents.blocks END,
 			run_state = EXCLUDED.run_state,
 			issues = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.issues ELSE source_documents.issues END,
 			run_started_at = NULL,
@@ -426,7 +431,7 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 		doc.LastExtractedAt, doc.PublisherModifiedAt, doc.Method,
 		string(doc.GateProvider), doc.GateConfidence, doc.GateKind, doc.ContentHash, doc.CleanedText,
 		doc.LastError, doc.Outcome, doc.Candidates, doc.ParentID, doc.Depth, doc.FocusMerchant,
-		RunIdle, doc.Issues,
+		RunIdle, doc.Issues, doc.Blocks, doc.Override,
 	).Scan(&doc.ID, &doc.CanonicalURL, &doc.OriginalURL, &doc.Publisher, &doc.FirstSeenAt,
 		&doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt, &doc.Method,
 		&doc.GateProvider, &doc.GateConfidence, &doc.GateKind, &doc.ContentHash,
@@ -462,7 +467,7 @@ func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool, recent int) ([
 		       last_extracted_at, publisher_modified_at, extraction_method,
 		       gate_provider, gate_confidence, gate_kind, content_hash,
 		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
-		       run_state, run_started_at, COALESCE(parent_id::text, ''), depth, focus_merchant, issues
+		       run_state, run_started_at, COALESCE(parent_id::text, ''), depth, focus_merchant, issues, blocks, human_override
 		FROM source_documents
 		WHERE id IN (SELECT id FROM top) OR parent_id IN (SELECT id FROM top)
 		ORDER BY last_checked_at DESC, id`, recent)
@@ -478,7 +483,7 @@ func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool, recent int) ([
 			&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
 			&doc.ContentHash, &doc.ContentBytes, &doc.TextPreview,
 			&doc.LastError, &doc.Outcome, &doc.Candidates,
-			&doc.RunState, &doc.RunStartedAt, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues); err != nil {
+			&doc.RunState, &doc.RunStartedAt, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues, &doc.Blocks, &doc.Override); err != nil {
 			return nil, err
 		}
 		doc.NormalizePrompt = normalizeInstructions(doc.FocusMerchant)
@@ -509,7 +514,7 @@ func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalU
 		       last_extracted_at, publisher_modified_at, extraction_method,
 		       gate_provider, gate_confidence, gate_kind, content_hash,
 		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
-		       run_state, COALESCE(parent_id::text, ''), depth, focus_merchant, issues
+		       run_state, COALESCE(parent_id::text, ''), depth, focus_merchant, issues, human_override
 		FROM source_documents
 		WHERE canonical_url = $1`, canonicalURL,
 	).Scan(
@@ -517,7 +522,7 @@ func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalU
 		&doc.FirstSeenAt, &doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt,
 		&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
 		&doc.ContentHash, &doc.ContentBytes, &doc.TextPreview, &doc.LastError, &doc.Outcome, &doc.Candidates,
-		&doc.RunState, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues,
+		&doc.RunState, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues, &doc.Override,
 	)
 	if err != nil {
 		return SourceDocument{}, false

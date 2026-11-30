@@ -17,7 +17,7 @@ Follows the global playbook format (`~/workspace/first-mate/playbook/index.md`):
 - **Local server output is lost when the terminal closes.** Symptom: a source run ends with no outcome and no log explains why (2026-11-29, 110 Grill child run). Workaround: start the server with `make run` or `make run-ai` so output lands in `backend/logs/server.log`. Resolution: find out why that server process stopped; the cause is still unknown.
 
 - **`bws run` fails with "Missing access token".** The token is not in the shell. Use `make up-ai` or `make run-ai`, which read the `bws-access-token` Keychain item. Resolution: none needed while the Makefile is used.
-- **Haiku adds unstated dates and drops merchant labels from excerpts.** Consequence: valid offers are rejected or lose fields. Workaround: check Needs Review. Resolution: the grounding step in DEVLOG.
+- **Haiku adds unstated dates and puts service modes in location.** Symptom: fields removed, or "Dine-in only" shown as a place. Dropped merchant labels no longer reject offers. Workaround: check fields before promoting. Resolution: DEVLOG next step 1; measure with `make answer-key`.
 
 ## Topics
 

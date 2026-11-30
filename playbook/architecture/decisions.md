@@ -48,7 +48,7 @@ Five stages. The first four are automated in `ingest/source_pipeline.go`; the fi
 | offer | quote is not on the page | Needs Review |
 | field | date, year, ID, or location not in the quote | value removed and flagged; offer survives |
 
-**"Passed" means the quote was found on the page.** It does not mean the offer is complete or correctly classified.
+**"Passed" means** the offer cites real page blocks, those blocks or the headings above them name the merchant (`ParseCitedOffer`), and Jev does not doubt the merchant or that it is a Veterans Day offer (`judgeOffers`, only with a Jev key). It does not mean the offer is complete or correctly classified.
 
 ### Run lifecycle
 
@@ -77,10 +77,11 @@ A run is recorded as `running` before work starts. Disconnects and restarts leav
 ## 6. Known gaps
 
 1. **First launch is empty.** `seed_on_startup` is false. `data/seed_deals.json` has 20 listings and only 3 evidence records, and loading it is untested.
-2. **Grounding is too strict.** On military.com, 32 of 36 rejections had an excerpt without the merchant name, and 3 differed only by apostrophe style. The Alamo rejections differed only by "the Alamo" and "The Alamo".
+2. **Single-venue grounding can misattribute.** Those pages may list other merchants ("Related Discounts" on military.com), and an offer citing one of them could pass under the page's merchant. Only the Jev check stands in the way.
 3. **Location is optional but handled badly.** A missing location becomes 0,0 (`store.go`), the planner drops businesses without one, a metro filter hides unplaced local deals, and the promote UI cannot set one. Do not require a location: chains and "participating locations" are legitimate. The itinerary's Maps link likely includes 0,0 stops.
 4. **Bulk promote guesses.** Missing year becomes 2026, missing category becomes `food_drink`, and scope comes from the page type. It marks every deal human-verified.
-5. **Rejected offers can be promoted** with Fix & Promote, including fabricated ones, if the reviewer ignores the banner.
-6. **Extraction varies.** The same military.com text gave 200 candidates in one run and 176 in another. There is no labeled answer key.
+5. **Override usernames are not authenticated.** The server records its configured username, which says who runs the server, not who clicked. A login (for example Identity-Aware Proxy) would replace the source.
+6. **Extraction varies.** The same military.com text gave 200 candidates in one run and 176 in another. The answer key (`make answer-key`, 20 offers, one run) is too small to measure this.
 7. **Overpass scans are slow** (44s in one test), probably because the first endpoints time out.
-8. **Retry cost:** re-running a page with unread sections calls Claude for every section.
+8. **One offer can become two deals.** A page that states the same offer in two blocks (a title and a paragraph) yields two offers. In one sample Jev also held about 13 of 291 good-looking offers, mostly on its "supported" question.
+9. **Retry cost:** re-running a page with unread sections calls Claude for every section.

@@ -29,6 +29,7 @@ type stageStop struct {
 	outcome SourceOutcome
 	state   StageState
 	summary string
+	code    IssueCode // set together with err
 	err     error
 }
 
@@ -37,7 +38,7 @@ type stageStop struct {
 func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL, gate ai.SourceGate, extractor SourceExtractor, maxInputBytes int, opts SourceOptions, onEvent func(StageEvent)) SourceDocument {
 	doc := SourceDocument{
 		CanonicalURL: target.String(), Publisher: target.Hostname(),
-		Outcome: SourcePending, Candidates: make([]SourceCandidate, 0),
+		Outcome: SourcePending, Candidates: make([]SourceCandidate, 0), Issues: make([]SourceIssue, 0),
 		RunState: RunIdle, FocusMerchant: strings.TrimSpace(opts.FocusMerchant),
 		NormalizePrompt: normalizeInstructions(opts.FocusMerchant),
 	}
@@ -50,9 +51,9 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		doc.CanonicalURL, doc.Publisher = page.url.String(), page.url.Hostname()
 	}
 	if stop != nil {
-		return report.stop(StageVerifyURL, *stop, nil)
+		return report.stop(StageVerifyURL, *stop)
 	}
-	report.end(StageVerifyURL, StageOK, "200 OK · "+doc.Publisher, nil)
+	report.end(StageVerifyURL, StageOK, "200 OK · "+doc.Publisher)
 
 	// 2. Extract
 	report.begin(StageExtract, "parsing HTML → cleaned_text")
@@ -61,7 +62,7 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		doc.CanonicalURL, doc.PublisherModifiedAt = text.canonicalURL, text.modifiedAt
 	}
 	if stop != nil {
-		return report.stop(StageExtract, *stop, nil)
+		return report.stop(StageExtract, *stop)
 	}
 	doc.ContentHash, doc.CleanedText = text.hash, text.cleaned
 	size := fmt.Sprintf("%.1f KB · %s", float64(len(text.cleaned))/1024.0, text.hash[:8])
@@ -70,20 +71,21 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	if cached := reusableResult(doc, opts); cached != nil {
 		doc.GateProvider, doc.GateConfidence, doc.GateKind = cached.GateProvider, cached.GateConfidence, cached.GateKind
 		doc.Method, doc.Outcome, doc.Candidates = cached.Method, cached.Outcome, cached.Candidates
+		doc.Issues = append(doc.Issues, cached.Issues...)
 		doc.FocusMerchant = cached.FocusMerchant
 		doc.NormalizePrompt = normalizeInstructions(cached.FocusMerchant)
-		report.end(StageExtract, StageOK, size+" (cached)", nil)
-		report.end(StageVerifyContent, StageOK, "cached · unchanged", nil)
-		report.end(StageNormalize, StageOK, fmt.Sprintf("cached · %d candidate(s)", len(doc.Candidates)), nil)
+		report.end(StageExtract, StageOK, size+" (cached)")
+		report.end(StageVerifyContent, StageOK, "cached · unchanged")
+		report.end(StageNormalize, StageOK, fmt.Sprintf("cached · %d candidate(s)", len(doc.Candidates)))
 		return doc
 	}
-	report.end(StageExtract, StageOK, size, nil)
+	report.end(StageExtract, StageOK, size)
 
 	// 3. VerifyContent
 	if opts.BypassGate {
 		confidence := 1.0
 		doc.GateProvider, doc.GateConfidence, doc.GateKind = gateHumanOverride, &confidence, "override"
-		report.end(StageVerifyContent, StageOK, "human override · gate bypassed", nil)
+		report.end(StageVerifyContent, StageOK, "human override · gate bypassed")
 	} else if gate != nil {
 		report.begin(StageVerifyContent, "running System 1 intent gate")
 		verdict, stop := checkRelevance(ctx, gate, doc.CanonicalURL, text.cleaned)
@@ -91,23 +93,24 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 			doc.GateProvider, doc.GateConfidence, doc.GateKind = verdict.Provider, &verdict.Confidence, verdict.Kind
 		}
 		if stop != nil {
-			return report.stop(StageVerifyContent, *stop, nil)
+			return report.stop(StageVerifyContent, *stop)
 		}
-		report.end(StageVerifyContent, StageOK, gateSummary(*verdict), nil)
+		report.end(StageVerifyContent, StageOK, gateSummary(*verdict))
 	}
 
 	// 4. Normalize
 	if extractor == nil {
-		return report.stop(StageNormalize, stageStop{outcome: SourceUnavailable, state: StageWarn, summary: "Claude key unset"}, nil)
+		return report.stop(StageNormalize, stageStop{outcome: SourceUnavailable, state: StageWarn, summary: "Claude key unset"})
 	}
 	report.begin(StageNormalize, "Claude normalizing offers")
 	doc.Method = methodClaude
 	found, stop := normalizeOffers(ctx, extractor, text, doc, opts)
+	doc.Issues = append(doc.Issues, found.issues...)
 	if stop != nil {
-		return report.stop(StageNormalize, *stop, found.warnings)
+		return report.stop(StageNormalize, *stop)
 	}
 	doc.Candidates, doc.Outcome = found.candidates, found.outcome
-	report.end(StageNormalize, found.state, found.summary, found.warnings)
+	report.end(StageNormalize, found.state, found.summary)
 	return doc
 }
 
@@ -116,11 +119,11 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 func fetchPage(ctx context.Context, client *http.Client, target *url.URL, maxBytes int64) (publicSourcePage, *stageStop) {
 	page, err := fetchPublicSource(ctx, client, target, maxBytes)
 	if err != nil {
-		return publicSourcePage{}, &stageStop{outcome: SourceFetchFailed, state: StageFail, summary: "fetch failed", err: err}
+		return publicSourcePage{}, &stageStop{outcome: SourceFetchFailed, state: StageFail, summary: "fetch failed", code: IssueFetchFailed, err: err}
 	}
 	if !page.html {
 		return page, &stageStop{outcome: SourceUnsupported, state: StageWarn, summary: "unsupported content type",
-			err: fmt.Errorf("response content-type is not HTML")}
+			code: IssueUnsupported, err: fmt.Errorf("response content-type is not HTML")}
 	}
 	return page, nil
 }
@@ -140,7 +143,7 @@ type sourceText struct {
 func extractText(ctx context.Context, client *http.Client, page publicSourcePage, maxInputBytes int, maxCaptionBytes int64) (sourceText, *stageStop) {
 	article, err := html.Parse(strings.NewReader(string(page.body)))
 	if err != nil {
-		return sourceText{}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "HTML parse error", err: err}
+		return sourceText{}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "HTML parse error", code: IssueParseFailed, err: err}
 	}
 	out := sourceText{canonicalURL: page.url.String()}
 	var main *html.Node
@@ -191,6 +194,7 @@ func extractText(ctx context.Context, client *http.Client, page publicSourcePage
 	if out.cleaned == "" || len(out.cleaned) > maxInputBytes {
 		return out, &stageStop{outcome: SourceUnsupported, state: StageWarn,
 			summary: fmt.Sprintf("empty or over %d-byte budget", maxInputBytes),
+			code:    IssueUnusableText,
 			err:     fmt.Errorf("page text is empty or over the %d-byte budget", maxInputBytes)}
 	}
 	sum := sha256.Sum256([]byte(out.cleaned))
@@ -201,7 +205,8 @@ func extractText(ctx context.Context, client *http.Client, page publicSourcePage
 }
 
 // reusableResult returns the last result when the page text is unchanged. A focused extraction
-// only answers for its own merchant, and a human override always runs again.
+// only answers for its own merchant, a human override always runs again, and a result with
+// unread sections or nothing usable is worth another try.
 func reusableResult(doc SourceDocument, opts SourceOptions) *SourceDocument {
 	cached := opts.CachedDoc
 	if opts.BypassGate || cached == nil || cached.ContentHash == "" || cached.ContentHash != doc.ContentHash {
@@ -210,9 +215,18 @@ func reusableResult(doc SourceDocument, opts SourceOptions) *SourceDocument {
 	if cached.FocusMerchant != "" && cached.FocusMerchant != doc.FocusMerchant {
 		return nil
 	}
+	if partialExtraction(cached.Issues) {
+		return nil
+	}
 	switch cached.Outcome {
-	case SourceCandidates, SourceIrrelevant, SourceNoCandidates:
+	case SourceIrrelevant, SourceNoCandidates:
 		return cached
+	case SourceCandidates:
+		for _, c := range cached.Candidates {
+			if c.State != CandidateError {
+				return cached
+			}
+		}
 	}
 	return nil
 }
@@ -222,7 +236,7 @@ func checkRelevance(ctx context.Context, gate ai.SourceGate, pageURL, text strin
 	verdict, err := gate.CheckSourceRelevance(ctx, pageURL, text)
 	if err != nil {
 		slog.Warn("source gate failed", "url", pageURL, "error", err)
-		return nil, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "gate error", err: err}
+		return nil, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "gate error", code: IssueGateFailed, err: err}
 	}
 	if !verdict.Relevant {
 		return &verdict, &stageStop{outcome: SourceIrrelevant, state: StageFail, summary: "blocked · " + gateSummary(verdict)}
@@ -236,7 +250,7 @@ func gateSummary(v ai.SourceGateResult) string {
 
 type normalizedOffers struct {
 	candidates []SourceCandidate
-	warnings   []string
+	issues     []SourceIssue
 	outcome    SourceOutcome
 	state      StageState
 	summary    string
@@ -245,13 +259,10 @@ type normalizedOffers struct {
 // normalizeOffers extracts grounded offers, then fills or flags their year from the page.
 func normalizeOffers(ctx context.Context, extractor SourceExtractor, text sourceText, doc SourceDocument, opts SourceOptions) (normalizedOffers, *stageStop) {
 	opts.Sections = text.sections
-	candidates, warnings, err := extractSourceCandidates(ctx, extractor, text.cleaned, doc, opts, text.anchors)
+	candidates, issues, err := extractSourceCandidates(ctx, extractor, text.cleaned, doc, opts, text.anchors)
 	if err != nil {
 		slog.Warn("source extraction failed", "url", doc.CanonicalURL, "error", err)
-		return normalizedOffers{warnings: warnings}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "extraction error", err: err}
-	}
-	if len(candidates) == 0 {
-		return normalizedOffers{candidates: candidates, warnings: warnings, outcome: SourceNoCandidates, state: StageWarn, summary: "0 candidates"}, nil
+		return normalizedOffers{issues: issues}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "extraction error", code: IssueExtractionFailed, err: err}
 	}
 
 	currentYear := time.Now().UTC().Year()
@@ -273,19 +284,48 @@ func normalizeOffers(ctx context.Context, extractor SourceExtractor, text source
 		}
 		if c.Listing.Year != nil && *c.Listing.Year < currentYear {
 			c.MissingFields = append(c.MissingFields, fmt.Sprintf("stale_year_%d", *c.Listing.Year))
+			issues = append(issues, SourceIssue{Level: IssueField, Stage: StageNormalize, Code: IssueStaleYear,
+				Merchant: c.Listing.ObservedMerchant, Field: "year", Detail: fmt.Sprintf("offer is for %d", *c.Listing.Year)})
 			if c.State == CandidateComplete {
 				c.State = CandidateIncomplete
 			}
 		}
 	}
 
-	out := normalizedOffers{candidates: candidates, warnings: warnings, outcome: SourceCandidates, state: StageOK,
-		summary: fmt.Sprintf("%d candidate(s)", len(candidates))}
+	out := normalizedOffers{candidates: candidates, issues: issues, outcome: SourceCandidates, state: StageOK}
+	rejected, sections, unreadable := 0, 0, 0
+	for _, c := range candidates {
+		if c.State == CandidateError {
+			rejected++
+		}
+	}
+	for _, issue := range issues {
+		if issue.Level == IssueSection {
+			sections++
+		}
+		if issue.Code == IssueOfferMalformed {
+			unreadable++
+		}
+	}
+	out.summary = fmt.Sprintf("%d passed", len(candidates)-rejected)
+	if rejected > 0 {
+		out.state = StageWarn
+		out.summary += fmt.Sprintf(" · %d need review", rejected)
+	}
+	if unreadable > 0 {
+		out.state = StageWarn
+		out.summary += fmt.Sprintf(" · %d unreadable", unreadable)
+	}
+	if sections > 0 {
+		out.state = StageWarn
+		out.summary += fmt.Sprintf(" · %d section problem(s)", sections)
+	}
 	if text.year > 0 && text.year < currentYear {
 		out.state = StageWarn
-		out.summary = fmt.Sprintf("%d candidate(s) · stale %d source", len(candidates), text.year)
-	} else if len(warnings) > 0 {
-		out.summary = fmt.Sprintf("%d passed · %d skipped", len(candidates), len(warnings))
+		out.summary += fmt.Sprintf(" · stale %d source", text.year)
+	}
+	if len(candidates) == 0 {
+		out.outcome, out.state = SourceNoCandidates, StageWarn
 	}
 	return out, nil
 }
@@ -304,8 +344,8 @@ func (r *stageReporter) begin(stage Stage, summary string) {
 	r.send(StageEvent{Stage: stage, State: StageRunning, Summary: summary})
 }
 
-func (r *stageReporter) end(stage Stage, state StageState, summary string, warnings []string) {
-	ev := StageEvent{Stage: stage, State: state, Summary: summary, Warnings: warnings}
+func (r *stageReporter) end(stage Stage, state StageState, summary string) {
+	ev := StageEvent{Stage: stage, State: state, Summary: summary}
 	if !r.startedAt.IsZero() {
 		ev.ElapsedMs = time.Since(r.startedAt).Milliseconds()
 		r.startedAt = time.Time{}
@@ -318,12 +358,13 @@ func (r *stageReporter) end(stage Stage, state StageState, summary string, warni
 }
 
 // stop records why the check ended early and returns the finished document.
-func (r *stageReporter) stop(stage Stage, s stageStop, warnings []string) SourceDocument {
+func (r *stageReporter) stop(stage Stage, s stageStop) SourceDocument {
 	r.doc.Outcome = s.outcome
 	if s.err != nil {
 		r.doc.LastError = s.err.Error()
+		r.doc.Issues = append(r.doc.Issues, SourceIssue{Level: IssueRun, Stage: stage, Code: s.code, Detail: s.err.Error()})
 	}
-	r.end(stage, s.state, s.summary, warnings)
+	r.end(stage, s.state, s.summary)
 	return *r.doc
 }
 

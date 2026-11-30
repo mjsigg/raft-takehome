@@ -50,6 +50,17 @@ type SourcePrompts = {
   normalize_schema?: unknown;
 };
 
+const ISSUE_LEVELS = ['run', 'section', 'offer', 'field'] as const;
+
+type SourceIssue = {
+  level: (typeof ISSUE_LEVELS)[number];
+  stage: string;
+  code: string;
+  merchant?: string;
+  field?: string;
+  detail: string;
+};
+
 type SourceDocument = {
   id: string;
   canonical_url: string;
@@ -69,6 +80,7 @@ type SourceDocument = {
   last_error?: string;
   outcome: SourceOutcome;
   candidates: SourceCandidate[];
+  issues: SourceIssue[];
   run_state?: 'idle' | 'running' | 'interrupted';
   run_started_at?: string | null;
   parent_id?: string;
@@ -113,7 +125,6 @@ type StageEvent = {
   url?: string;
   parent_id?: string;
   elapsed_ms?: number;
-  warnings?: string[];
   document?: SourceDocument;
 };
 
@@ -125,11 +136,10 @@ type IntakeRun =
       stages: LiveStage[];
       activeStage: StageKey;
       partialDoc?: SourceDocument;
-      warnings?: string[];
       parentID?: string;
     }
   | { key: string; status: 'error'; submittedURL: string; message: string; parentID?: string }
-  | { key: string; status: 'done'; doc: SourceDocument; timings?: Partial<Record<StageKey, number>>; warnings?: string[] };
+  | { key: string; status: 'done'; doc: SourceDocument; timings?: Partial<Record<StageKey, number>> };
 
 function initialLiveStages(): LiveStage[] {
   return [
@@ -173,6 +183,9 @@ function parseSourceDocument(raw: unknown): ParseResult<SourceDocument> {
   }
   if (!Array.isArray(raw.candidates)) {
     return { ok: false, error: 'SourceDocument.candidates must be an array' };
+  }
+  if (!Array.isArray(raw.issues)) {
+    return { ok: false, error: 'SourceDocument.issues must be an array' };
   }
   return { ok: true, value: raw as unknown as SourceDocument };
 }
@@ -223,7 +236,6 @@ function parseStageEvent(raw: unknown): ParseResult<StageEvent> {
       url: typeof raw.url === 'string' ? raw.url : undefined,
       parent_id: typeof raw.parent_id === 'string' ? raw.parent_id : undefined,
       elapsed_ms: typeof raw.elapsed_ms === 'number' ? raw.elapsed_ms : undefined,
-      warnings: Array.isArray(raw.warnings) ? raw.warnings.filter((w): w is string => typeof w === 'string') : undefined,
       document,
     },
   };
@@ -317,6 +329,8 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
 
   const reviewCount = doc.candidates.filter(c => c.state === 'error').length;
   const readyCount = doc.candidates.length - reviewCount;
+  const unreadableCount = doc.issues.filter(i => i.code === 'offer_malformed').length;
+  const sectionCount = doc.issues.filter(i => i.level === 'section').length;
   let normState: StageState = 'skip';
   let normSummary = 'skipped';
   switch (doc.outcome) {
@@ -333,10 +347,13 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
       normSummary = '0 candidates';
       break;
     case 'candidates_produced':
-      normState = reviewCount > 0 ? 'warn' : 'ok';
-      normSummary = reviewCount > 0
-        ? `${readyCount} passed · ${reviewCount} failed checks`
-        : `${readyCount} candidate${readyCount === 1 ? '' : 's'}`;
+      normState = reviewCount > 0 || unreadableCount > 0 || sectionCount > 0 ? 'warn' : 'ok';
+      normSummary = [
+        `${readyCount} passed`,
+        reviewCount > 0 ? `${reviewCount} need review` : '',
+        unreadableCount > 0 ? `${unreadableCount} unreadable` : '',
+        sectionCount > 0 ? `${sectionCount} section problem(s)` : '',
+      ].filter(Boolean).join(' · ');
       break;
   }
 
@@ -1029,7 +1046,6 @@ function StageInspector({
   stage,
   prompts,
   timezone,
-  warnings,
   busy,
   onDeepCheck,
   onBypassGate,
@@ -1040,7 +1056,6 @@ function StageInspector({
   stage: StageKey;
   prompts?: SourcePrompts;
   timezone: string;
-  warnings?: string[];
   busy: boolean;
   onDeepCheck: (detailURL: string, merchant: string) => void;
   onBypassGate: (sourceURL: string) => void;
@@ -1233,11 +1248,22 @@ function StageInspector({
               <p className="tui-err-line">{doc.last_error}</p>
             </div>
           )}
-          {warnings && warnings.length > 0 && (
-            <details className="tui-warn-box">
-              <summary>Skipped ungrounded candidates ({warnings.length})</summary>
+          {doc.issues.length > 0 && (
+            <details className="tui-warn-box" open={doc.issues.some(i => i.level === 'run' || i.level === 'section')}>
+              <summary>
+                Issues ·{' '}
+                {ISSUE_LEVELS.map(level => [level, doc.issues.filter(i => i.level === level).length] as const)
+                  .filter(([, count]) => count > 0)
+                  .map(([level, count]) => `${count} ${level}`)
+                  .join(' · ')}
+              </summary>
               <ul className="tui-warn-list">
-                {warnings.map((w, i) => <li key={i}>{w}</li>)}
+                {doc.issues.map((issue, i) => (
+                  <li key={i}>
+                    <strong>{issue.level}</strong> · {issue.merchant ? `${issue.merchant}: ` : ''}
+                    {issue.field ? `${issue.field} — ` : ''}{issue.detail}
+                  </li>
+                ))}
               </ul>
             </details>
           )}
@@ -1425,7 +1451,6 @@ export function SourceIntake({
     setRuns(prev => [{ key: runKey, status: 'running', submittedURL: label, stages: initialLiveStages(), activeStage: 'verify_url' }, ...prev]);
     setSelectedRunKey(runKey);
     const runTimings: Partial<Record<StageKey, number>> = {};
-    let runWarnings: string[] = [];
     const childPrefix = `child-${runKey}-`;
     const controller = new AbortController();
     let silent = false;
@@ -1514,11 +1539,10 @@ export function SourceIntake({
               return;
             }
             const savedTimings = { ...runTimings };
-            const savedWarnings = [...runWarnings];
             setRuns(prev => {
               const filtered = prev.filter(item =>
                 item.key !== runKey && !(item.status === 'done' && item.doc.id === checked.id));
-              return [{ key: doneKey, status: 'done', doc: checked, timings: savedTimings, warnings: savedWarnings }, ...filtered];
+              return [{ key: doneKey, status: 'done', doc: checked, timings: savedTimings }, ...filtered];
             });
             setSelectedRunKey(doneKey);
             setExpandedRuns(prev => ({ ...prev, [doneKey]: true }));
@@ -1529,7 +1553,6 @@ export function SourceIntake({
           const stageKey = ev.stage as StageKey;
           if (!isChild) {
             if (ev.elapsed_ms !== undefined) runTimings[stageKey] = ev.elapsed_ms;
-            if (ev.warnings && ev.warnings.length > 0) runWarnings = ev.warnings;
             if (ev.document) setSelectedStage(stageKey);
           }
           const stamp = Date.now();
@@ -1556,7 +1579,6 @@ export function SourceIntake({
                   stages: updateStages(initialLiveStages()),
                   activeStage: stageKey,
                   partialDoc: ev.document,
-                  warnings: ev.warnings,
                 },
               ];
             }
@@ -1567,7 +1589,6 @@ export function SourceIntake({
                 activeStage: stageKey,
                 stages: updateStages(item.stages),
                 partialDoc: ev.document ?? item.partialDoc,
-                warnings: ev.warnings && ev.warnings.length > 0 ? ev.warnings : item.warnings,
               };
             });
           });
@@ -1971,7 +1992,6 @@ export function SourceIntake({
                 stage={selectedStage}
                 prompts={prompts}
                 timezone={timezone}
-                warnings={activeRun.warnings}
                 busy={busy}
                 onDeepCheck={(detailURL, merchant) => {
                   void submitURL(detailURL, { focusMerchant: merchant, depth: 1, parentID: activeRun.doc.id });
@@ -1994,7 +2014,6 @@ export function SourceIntake({
                     stage={selectedStage}
                     prompts={prompts}
                     timezone={timezone}
-                    warnings={activeRun.warnings}
                     busy={busy}
                     onDeepCheck={(detailURL, merchant) => {
                       void submitURL(detailURL, { focusMerchant: merchant, depth: 1 });

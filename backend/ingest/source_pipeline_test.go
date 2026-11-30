@@ -71,6 +71,12 @@ func TestPipelineTrace(t *testing.T) {
 		{name: "focused child", body: page, gate: relevant, opts: SourceOptions{Depth: 1, FocusMerchant: "Example Books"}, model: func(string) (string, error) { return reply(offer("Example Books", excerpt)), nil }},
 		{name: "gate bypass", body: page, gate: relevant, opts: SourceOptions{BypassGate: true}, model: func(string) (string, error) { return reply(offer("Example Books", excerpt)), nil }},
 		{name: "cached", body: page, gate: relevant, cached: true, model: func(string) (string, error) { return reply(offer("Example Books", excerpt)), nil }},
+		{name: "unstated field", body: page, gate: relevant, model: func(string) (string, error) {
+			return reply(strings.Replace(offer("Example Books", excerpt), `"valid_from":null`, `"valid_from":"2026-11-11"`, 1)), nil
+		}},
+		{name: "malformed neighbor", body: page, gate: relevant, model: func(string) (string, error) {
+			return reply(`{"observed_merchant":"Broken"}`, offer("Example Books", excerpt)), nil
+		}},
 		{name: "section rejected", body: long, gate: relevant, model: func(text string) (string, error) {
 			if strings.Contains(text, excerpt) {
 				return reply(offer("Example Books", excerpt)), nil
@@ -133,11 +139,15 @@ func TestPipelineTrace(t *testing.T) {
 				if len(hash) > 8 {
 					hash = hash[:8]
 				}
-				return fmt.Sprintf("url=%s outcome=%s method=%q gate=%s/%s hash=%s bytes=%d focus=%q err=%q candidates=%v",
-					d.CanonicalURL, d.Outcome, d.Method, d.GateProvider, d.GateKind, hash, len(d.CleanedText), d.FocusMerchant, d.LastError, states)
+				issues := make([]string, 0, len(d.Issues))
+				for _, issue := range d.Issues {
+					issues = append(issues, fmt.Sprintf("%s/%s/%s/%s%s", issue.Level, issue.Stage, issue.Code, issue.Merchant, issue.Field))
+				}
+				return fmt.Sprintf("url=%s outcome=%s method=%q gate=%s/%s hash=%s bytes=%d focus=%q err=%q candidates=%v issues=%v",
+					d.CanonicalURL, d.Outcome, d.Method, d.GateProvider, d.GateKind, hash, len(d.CleanedText), d.FocusMerchant, d.LastError, states, issues)
 			}
 			final := checkPublicSource(context.Background(), client, target, tc.gate, extractor, maxBytes, opts, func(ev StageEvent) {
-				fmt.Fprintf(&trace, "%s %s %q depth=%d warnings=%q\n", ev.Stage, ev.State, ev.Summary, ev.Depth, ev.Warnings)
+				fmt.Fprintf(&trace, "%s %s %q depth=%d\n", ev.Stage, ev.State, ev.Summary, ev.Depth)
 				if ev.Document != nil {
 					fmt.Fprintf(&trace, "    %s preview=%d\n", describe(*ev.Document), len(ev.Document.TextPreview))
 				}
@@ -168,5 +178,26 @@ func TestPipelineTrace(t *testing.T) {
 				t.Fatalf("trace changed:\n%s", got)
 			}
 		})
+	}
+}
+
+func TestIncompleteResultsAreNotReused(t *testing.T) {
+	passed := []SourceCandidate{{State: CandidateComplete}}
+	for _, tc := range []struct {
+		name   string
+		cached SourceDocument
+		want   bool
+	}{
+		{"complete", SourceDocument{Outcome: SourceCandidates, Candidates: passed}, true},
+		{"field issue only", SourceDocument{Outcome: SourceCandidates, Candidates: passed, Issues: []SourceIssue{{Level: IssueField}}}, true},
+		{"unread section", SourceDocument{Outcome: SourceCandidates, Candidates: passed, Issues: []SourceIssue{{Level: IssueSection}}}, false},
+		{"nothing passed", SourceDocument{Outcome: SourceCandidates, Candidates: []SourceCandidate{{State: CandidateError}}}, false},
+		{"blocked page", SourceDocument{Outcome: SourceIrrelevant}, true},
+		{"failed run", SourceDocument{Outcome: SourceExtractionFailed}, false},
+	} {
+		tc.cached.ContentHash = "same"
+		if got := reusableResult(SourceDocument{ContentHash: "same"}, SourceOptions{CachedDoc: &tc.cached}) != nil; got != tc.want {
+			t.Errorf("%s: reused = %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

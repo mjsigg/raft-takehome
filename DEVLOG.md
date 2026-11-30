@@ -1,16 +1,39 @@
 # Devlog — raft-takehome
 
-## 2026-11-29 — Source Run Lifecycle & Child Links
+## 2026-11-29 — Run Lifecycle, Config, Pipeline Stages (Pick Up Here)
 
-- **Symptom:** a depth-1 card (110 Grill) spun forever on Normalize. Its stream had ended, the browser had no timeout, and runs were saved only on completion, so nothing recorded it. Why the server process stopped is unknown.
-- **Run state:** `010_source_runs.sql` adds a `pending` outcome, `run_state` (`idle` / `running` / `interrupted`), `parent_id`, `depth`, and `focus_merchant`. A run is recorded before work starts. Startup marks leftover `running` rows `interrupted` (assumes a single app instance). A disconnect marks the run interrupted and keeps prior evidence.
-- **Limits:** run, child, save, heartbeat, and silence timeouts plus link, concurrency, and chunk limits live under `ingest` in `config/app.yaml`. Server, fetch, Overpass, and AI response limits are in `config/app.yaml` too, and `database.max_conns` / `min_conns` are now applied (they were ignored). `/api/stream` no longer inherits the 30s write timeout. Startup rejects inconsistent values, and the browser reads its limits from the settings response. Any card still running when its stream ends becomes failed. Panics in child and chunk goroutines are logged instead of stopping the server.
-- **Child links:** cards are keyed by child URL and nested under their parent. Each run follows the next `ingest.child_links_per_run` unchecked links; **Follow next** continues without re-checking the page. Child failures are logged and shown.
-- **Config and hosting:** settings are in YAML with `compose.yaml` / `gcp.yaml` overlays, secrets come from Bitwarden, and the env overrides for AI settings and seed path are gone. `server.access` replaces the loopback-only check, which rejects every request arriving through Docker or Cloud Run. Writes are blocked on the GCP overlay until authentication is chosen.
-- **Dropped sections:** a chunk whose offers all failed validation was discarded, so a live military.com run lost 23 merchants and still showed green. Those offers now go to Needs Review, the chunk failure is logged, and Normalize shows a warning. The metro dropdown field names were also fixed.
-- **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, and `test`.
-- **Accuracy:** promote summary splits ready and needs-review, the displayed System 2 prompt includes the merchant focus, year inference completes a candidate, and the OSM crawl checks `candidates_produced` (it compared against a value that never occurs).
-- **Verified:** vet, race tests, the PostgreSQL lifecycle test on a throwaway container, and the frontend build. A clean Compose stack and a live military.com run with 3 child links also worked in the browser, before the dropped-section fix. A server dying mid-run, promotion, and the map with deals are not yet exercised in the browser.
+Branch `source-run-lifecycle`, not pushed. `main` is also 2 commits ahead of GitHub, which has only the docs. Architecture and known gaps: [decisions.md](playbook/architecture/decisions.md).
+
+### Scope
+This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewer can see over more infrastructure. Run-log tables, more config knobs, and request hardening were deliberately skipped. Staying local for a few more features; GCP comes later.
+
+### Done
+- **Stuck runs:** runs are recorded before work starts, with run, child, and silence timeouts, heartbeats, and an `interrupted` state. Child cards are separate and nested. Why the original server process stopped is unknown.
+- **Config:** settings, timeouts, and endpoints moved to YAML with overlays. Pool sizes and log level are now applied. `server.access` makes intake work in Docker.
+- **Pipeline:** `source_pipeline.go` stage procedures, one saved issue list, and a trace test for 23 endings. A rejected section once lost 23 merchants while the run showed green; that can no longer happen silently.
+- **Small fixes:** metro dropdown field names, local-shop crawl outcome check, year inference, prompt display, promote counts.
+- **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, `down`, `logs`, `db`, `build`, `test`.
+
+### Verified
+- Vet, race tests, frontend build, and database tests on a throwaway Postgres.
+- Clean no-key Compose start. Live run with keys on military.com (176 candidates, 3 child links) and The Alamo, and promotion of 3 deals, all in the browser **before** the stage restructure and issue list.
+
+### Not verified
+- The restructured pipeline and issue list against real Claude or in the browser.
+- A server dying mid-run as seen in the browser, the seed file, and `make run` / `make run-ai`.
+- The dev database still has schema 9; the first start applies migrations 010 and 011.
+
+### Environment notes
+- Test stack: Compose project `raft-verify` on ports 8090 and 5545, with keys, running the code from before the stage restructure. Rebuild with `make up-ai COMPOSE_PROJECT_NAME=raft-verify APP_PORT=8090 POSTGRES_PORT=5545`. Remove it and its data with `docker compose -p raft-verify down -v`. Its military.com result predates issues and will be reused; use a gate bypass or a fresh stack for a live check.
+- An old `map-poc` process (PID 69045) holds port 8080.
+
+### Next Steps
+1. **Grounding:** match the merchant ignoring case and quote style, and accept a name just before the quote without crossing into another listing. On single-venue pages, anywhere on the page. Then label about 20 offers as an answer key and run live once.
+2. **Location (optional, never required):** null coordinates, planner includes unplaced businesses, a "Location not stated" group, and an optional place-on-map click at promotion.
+3. **Seed data** on first launch, with sample data labeled and unsourced listings removed.
+4. **Bulk promote:** hold deals missing year, category, or scope instead of guessing.
+5. **Second view:** show reliability grades and a multi-year participation grid.
+6. **Submit:** push, clean `docker compose up --build`, invite the five reviewers, optional demo video.
 
 ---
 
@@ -40,7 +63,7 @@
   - Removed the Overpass nearby-places POC (`backend/places/`, `server/map_poc.go`, `frontend/src/veterans-day.tsx`) and wired `frontend/src/main.tsx` directly to tracked Postgres deals (`GET /api/deals`, `GET /api/metros`, `GET /api/planner`, `POST /api/ai/itinerary`).
 - **Global Playbook:** Added `~/workspace/first-mate/playbook/coding/go-conventions.md` and linked it from `~/workspace/first-mate/playbook/index.md`.
 
-### Next Steps (Pick Up Here)
+### Next Steps (superseded)
 1. **Multi-year baseline seed (`data/seed_deals.json`):** Add a crisp reproducible multi-year Veterans Day dataset (2021–2026) across San Antonio, San Diego, and Norfolk so the map, Planner streaks, and AI Itinerary are rich out of the box on `docker compose up --build`.
 2. **Retire legacy hardcoded scrapers:** Remove `va_news.go`, `va_news_store.go`, `san_antonio_offers.go`, and `cmd/ingest-va-news/` now that generic source intake + promotion handles all URLs.
 3. **Containerize & submit:** Add `Dockerfile` + `app` service to `docker-compose.yml`, verify full `docker compose up --build`, and write `README.md`.
@@ -60,7 +83,7 @@
 ## 2026-11-28 — Discovery Completion Logs and Dallas Check
 
 - Added outcome, duration, HTTP status, candidate and pin counts, and cap flags to discovery completion records. Tracked deals separately report empty results, a disabled database, and database failures.
-- A downtown Dallas-area browser search received an Overpass timeout remark after 9.49 seconds. The local endpoint returned 502. The tracked-deal request returned zero saved deals in 1 ms. A bounded San Antonio comparison also received an Overpass timeout remark (9.41 seconds). See the [map logging notes](playbook/architecture/decisions.md#7-first-pass-map-poc-database-free).
+- A downtown Dallas-area browser search received an Overpass timeout remark after 9.49 seconds. The local endpoint returned 502. The tracked-deal request returned zero saved deals in 1 ms. A bounded San Antonio comparison also received an Overpass timeout remark (9.41 seconds). See the map logging notes (in git history).
 
 ## 2026-11-28 — Persisted VA News Offer on the Map
 
@@ -69,13 +92,13 @@
 
 ## 2026-11-28 — VA News Ingestion
 
-- Verified the 2026 roundup and San Antonio Zoo listing draft against live WordPress responses. VA News says ID is required and leaves the proof type unspecified. The evidence and draft are review-only JSON. See the [first source decision](playbook/architecture/decisions.md#8-first-deal-source-va-news-veterans-day-2026).
+- Verified the 2026 roundup and San Antonio Zoo listing draft against live WordPress responses. VA News says ID is required and leaves the proof type unspecified. The evidence and draft are review-only JSON. See the first source decision (in git history).
 - A broad `go mod tidy` resolved an unrelated test dependency requiring Go 1.25 and bumped the module directive. Restored Go 1.22, kept the direct HTML parser dependency, and verified tests, vet, and builds with `GOTOOLCHAIN=local`.
 
 ## 2026-11-28 — Database-Free Place Discovery Map
 
 - Built the San Antonio Leaflet map and the Go places endpoint under an opt-in entry point. The browser keeps its previous pins during a refresh and shows capped, incomplete, empty, and failed states.
-- A direct 20-mile Overpass `around` query timed out. A bounding-box query followed by an exact distance check in Go returned 194 pins across all six categories in 3.58 seconds. The query strategy, endpoint override, and run commands are in the [map POC decision](playbook/architecture/decisions.md#7-first-pass-map-poc-database-free).
+- A direct 20-mile Overpass `around` query timed out. A bounding-box query followed by an exact distance check in Go returned 194 pins across all six categories in 3.58 seconds. The query strategy, endpoint override, and run commands are in the map POC decision (in git history).
 
 ## 2026-11-28 — Core Go Backend Foundation (DB, Domain `deals/`, Helm-Style `config/`, HTTP Server)
 

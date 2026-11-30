@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"runtime/debug"
 	"strconv"
@@ -163,6 +164,8 @@ type SourceCandidate struct {
 	Listing       SourceListing  `json:"listing"`
 	Evidence      deals.Evidence `json:"evidence"`
 	DetailURL     string         `json:"detail_url,omitempty"`
+
+	issues []SourceIssue // moved to the document when sections are merged
 }
 
 // SourceOptions scopes a depth-1 follow-up run to a single merchant.
@@ -269,24 +272,22 @@ const (
 	maxCandidatesPerChunk = 25
 )
 
-func extractSourceCandidates(ctx context.Context, extractor SourceExtractor, text string, doc SourceDocument, opts SourceOptions, anchors []pageAnchor) ([]SourceCandidate, []string, error) {
+// extractSourceCandidates reads the page section by section. A failed section does not stop the
+// others; the call fails only when no section could be read.
+func extractSourceCandidates(ctx context.Context, extractor SourceExtractor, text string, doc SourceDocument, opts SourceOptions, anchors []pageAnchor) ([]SourceCandidate, []SourceIssue, error) {
 	instructions := normalizeInstructions(opts.FocusMerchant)
+	var issues []SourceIssue
 
-	chunks := buildExtractionChunks(text, opts.Sections, opts.Limits)
-	if len(chunks) <= 1 {
-		chunkText := text
-		if len(chunks) == 1 {
-			chunkText = chunks[0]
-		}
-		return extractChunkCandidates(ctx, extractor, instructions, chunkText, doc, opts, anchors)
+	uncapped := opts.Limits
+	uncapped.MaxChunks = math.MaxInt
+	chunks := buildExtractionChunks(text, opts.Sections, uncapped)
+	if skipped := len(chunks) - opts.Limits.MaxChunks; skipped > 0 {
+		issues = append(issues, SourceIssue{Level: IssueSection, Stage: StageNormalize, Code: IssueSectionsSkipped,
+			Detail: fmt.Sprintf("%d of %d sections were over the limit and not read", skipped, len(chunks))})
+		chunks = chunks[:opts.Limits.MaxChunks]
 	}
 
-	type chunkResult struct {
-		candidates []SourceCandidate
-		warnings   []string
-		err        error
-	}
-	results := make([]chunkResult, len(chunks))
+	results := make([]sectionOffers, len(chunks))
 	sem := make(chan struct{}, opts.Limits.ChunkConcurrency)
 	var wg sync.WaitGroup
 	for i, chunk := range chunks {
@@ -298,31 +299,34 @@ func extractSourceCandidates(ctx context.Context, extractor SourceExtractor, tex
 			// A panic here would otherwise take down the whole server.
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Error("section chunk panicked", "chunk", idx+1, "panic", r, "stack", string(debug.Stack()))
-					results[idx] = chunkResult{err: fmt.Errorf("section chunk crashed: %v", r)}
+					slog.Error("section panicked", "url", doc.CanonicalURL, "section", idx+1, "panic", r, "stack", string(debug.Stack()))
+					results[idx] = sectionOffers{err: fmt.Errorf("section crashed: %v", r)}
 				}
 			}()
-			cands, warns, err := extractChunkCandidates(ctx, extractor, instructions, chunkText, doc, opts, anchors)
-			results[idx] = chunkResult{candidates: cands, warnings: warns, err: err}
+			results[idx] = extractSection(ctx, extractor, instructions, chunkText, doc, opts, anchors)
 		}(i, chunk)
 	}
 	wg.Wait()
 
 	out := make([]SourceCandidate, 0, len(chunks)*10)
-	var warnings []string
 	seenIdx := make(map[string]int)
 	var lastErr error
-	valid := 0
+	failed := 0
 	for i, res := range results {
-		warnings = append(warnings, res.warnings...)
+		issues = append(issues, res.issues...)
 		if res.err != nil {
+			failed++
 			lastErr = res.err
-			warnings = append(warnings, fmt.Sprintf("section chunk %d/%d: %v", i+1, len(chunks), res.err))
-			slog.Warn("section chunk failed", "url", doc.CanonicalURL, "chunk", i+1, "of", len(chunks), "kept_for_review", len(res.candidates), "error", res.err)
+			slog.Warn("section failed", "url", doc.CanonicalURL, "section", i+1, "of", len(chunks), "error", res.err)
+			issues = append(issues, SourceIssue{Level: IssueSection, Stage: StageNormalize, Code: IssueSectionFailed,
+				Detail: fmt.Sprintf("section %d of %d: %v", i+1, len(chunks), res.err)})
+			continue
 		}
 		for _, cand := range res.candidates {
-			if cand.State != CandidateError {
-				valid++
+			// One short page can describe several offers from its own merchant.
+			if len(chunks) == 1 {
+				out = append(out, cand)
+				continue
 			}
 			key := slugifyBusinessID(cand.Listing.ObservedMerchant)
 			if key == "" {
@@ -339,63 +343,58 @@ func extractSourceCandidates(ctx context.Context, extractor SourceExtractor, tex
 			out = append(out, cand)
 		}
 	}
-	if valid == 0 && lastErr != nil {
-		return nil, warnings, lastErr
+	if failed == len(chunks) && lastErr != nil {
+		if len(chunks) == 1 {
+			return nil, nil, lastErr // the run issue already says it
+		}
+		return nil, issues, lastErr
 	}
-	return out, warnings, nil
+	// Collected after merging, so a replaced duplicate leaves no issue behind.
+	for _, cand := range out {
+		issues = append(issues, cand.issues...)
+	}
+	return out, issues, nil
 }
 
-func extractChunkCandidates(ctx context.Context, extractor SourceExtractor, instructions, text string, doc SourceDocument, opts SourceOptions, anchors []pageAnchor) ([]SourceCandidate, []string, error) {
+type sectionOffers struct {
+	candidates []SourceCandidate
+	issues     []SourceIssue // problems with no candidate to attach to
+	err        error
+}
+
+// extractSection turns one model reply into candidates. A bad offer never discards its neighbors.
+func extractSection(ctx context.Context, extractor SourceExtractor, instructions, text string, doc SourceDocument, opts SourceOptions, anchors []pageAnchor) sectionOffers {
 	output, err := extractor.ExtractJSON(ctx, instructions, text, json.RawMessage(sourceOfferSchema))
 	if err != nil {
-		return nil, nil, err
+		return sectionOffers{err: err}
 	}
 	var raw struct {
 		Candidates []json.RawMessage `json:"candidates"`
 	}
 	if err := decodeSourceJSON(output, &raw); err != nil || raw.Candidates == nil || len(raw.Candidates) > maxCandidatesPerChunk {
-		return nil, nil, fmt.Errorf("invalid structured offer list")
+		return sectionOffers{err: fmt.Errorf("invalid structured offer list")}
 	}
 
-	out := make([]SourceCandidate, 0, len(raw.Candidates))
-	var warnings []string
+	section := sectionOffers{candidates: make([]SourceCandidate, 0, len(raw.Candidates))}
 	seen := make(map[string]bool, len(raw.Candidates))
-	var lastValidationErr error
-	validCount := 0
 	for _, item := range raw.Candidates {
-		var fields map[string]json.RawMessage
-		var offer struct {
-			ObservedListing
-			Excerpt string `json:"supporting_excerpt"`
+		offer, err := parseExtractedOffer(item)
+		if err != nil {
+			slog.Warn("offer malformed", "url", doc.CanonicalURL, "error", err)
+			section.issues = append(section.issues, SourceIssue{Level: IssueOffer, Stage: StageNormalize, Code: IssueOfferMalformed, Detail: err.Error()})
+			continue
 		}
-		if err := json.Unmarshal(item, &fields); err != nil || len(fields) < 11 || len(fields) > 13 || decodeSourceJSON(item, &offer) != nil {
-			return nil, nil, fmt.Errorf("offer has missing or invalid fields")
+		candidate := SourceCandidate{
+			Evidence: deals.Evidence{SourceType: deals.SourceAtypicalTip, SourceName: doc.Publisher,
+				EvidenceURL: doc.CanonicalURL, Excerpt: offer.Excerpt, ObservedAt: time.Now().UTC()},
 		}
-		if offer.Scope != nil {
-			parsedScope, err := deals.ParseScope(string(*offer.Scope))
-			if err != nil {
-				return nil, nil, fmt.Errorf("invalid candidate scope: %w", err)
-			}
-			offer.Scope = &parsedScope
-		}
-		if offer.Category != nil {
-			parsedCat, err := deals.ParseCategory(string(*offer.Category))
-			if err != nil {
-				return nil, nil, fmt.Errorf("invalid candidate category: %w", err)
-			}
-			offer.Category = &parsedCat
-		}
-		if err := validateSourceOffer(offer.ObservedListing, offer.Excerpt, text); err != nil {
-			slog.Warn("candidate failed grounding", "merchant", offer.ObservedMerchant, "error", err)
-			warnings = append(warnings, fmt.Sprintf("%s: %s", offer.ObservedMerchant, err.Error()))
-			lastValidationErr = err
-			out = append(out, SourceCandidate{
-				State:   CandidateError,
-				Error:   err.Error(),
-				Listing: SourceListing{offer.ObservedListing, deals.StatusUnverified},
-				Evidence: deals.Evidence{SourceType: deals.SourceAtypicalTip, SourceName: doc.Publisher,
-					EvidenceURL: doc.CanonicalURL, Excerpt: offer.Excerpt, ObservedAt: time.Now().UTC()},
-			})
+		if err := groundOffer(offer, text); err != nil {
+			slog.Warn("offer failed grounding", "url", doc.CanonicalURL, "merchant", offer.ObservedMerchant, "error", err)
+			candidate.State, candidate.Error = CandidateError, err.Error()
+			candidate.Listing = SourceListing{offer.ObservedListing, deals.StatusUnverified}
+			candidate.issues = []SourceIssue{{Level: IssueOffer, Stage: StageNormalize, Code: IssueOfferUngrounded,
+				Merchant: offer.ObservedMerchant, Detail: err.Error()}}
+			section.candidates = append(section.candidates, candidate)
 			continue
 		}
 		key := normalizeMerchant(offer.ObservedMerchant) + "|" + strings.ToLower(strings.TrimSpace(offer.OfferSummary)) + "|" + offer.Excerpt
@@ -403,25 +402,47 @@ func extractChunkCandidates(ctx context.Context, extractor SourceExtractor, inst
 			continue
 		}
 		seen[key] = true
-		state, missing := computeCandidateState(offer.ObservedListing)
-		candidate := SourceCandidate{
-			State:         state,
-			MissingFields: missing,
-			Listing:       SourceListing{offer.ObservedListing, deals.StatusUnverified},
-			Evidence: deals.Evidence{SourceType: deals.SourceAtypicalTip, SourceName: doc.Publisher,
-				EvidenceURL: doc.CanonicalURL, Excerpt: offer.Excerpt, ObservedAt: time.Now().UTC()},
-		}
+		listing, fieldIssues := supportedFields(offer)
+		candidate.State, candidate.MissingFields = computeCandidateState(listing)
+		candidate.Listing = SourceListing{listing, deals.StatusUnverified}
+		candidate.issues = fieldIssues
 		if opts.Depth == 0 && len(anchors) > 0 {
 			candidate.DetailURL = matchCandidateAnchor(candidate, anchors, doc.CanonicalURL)
 		}
-		validCount++
-		out = append(out, candidate)
+		section.candidates = append(section.candidates, candidate)
 	}
-	if len(raw.Candidates) > 0 && validCount == 0 && lastValidationErr != nil {
-		// Rejected candidates are returned too, so one bad section still reaches human review.
-		return out, warnings, lastValidationErr
+	if len(raw.Candidates) > 0 && len(section.candidates) == 0 {
+		return sectionOffers{issues: section.issues, err: fmt.Errorf("no usable offers in the model reply")}
 	}
-	return out, warnings, nil
+	return section
+}
+
+type extractedOffer struct {
+	ObservedListing
+	Excerpt string `json:"supporting_excerpt"`
+}
+
+func parseExtractedOffer(item json.RawMessage) (extractedOffer, error) {
+	var fields map[string]json.RawMessage
+	var offer extractedOffer
+	if err := json.Unmarshal(item, &fields); err != nil || len(fields) < 11 || len(fields) > 13 || decodeSourceJSON(item, &offer) != nil {
+		return extractedOffer{}, fmt.Errorf("offer has missing or invalid fields")
+	}
+	if offer.Scope != nil {
+		scope, err := deals.ParseScope(string(*offer.Scope))
+		if err != nil {
+			return extractedOffer{}, fmt.Errorf("invalid candidate scope: %w", err)
+		}
+		offer.Scope = &scope
+	}
+	if offer.Category != nil {
+		category, err := deals.ParseCategory(string(*offer.Category))
+		if err != nil {
+			return extractedOffer{}, fmt.Errorf("invalid candidate category: %w", err)
+		}
+		offer.Category = &category
+	}
+	return offer, nil
 }
 
 func computeCandidateState(l ObservedListing) (CandidateState, []string) {
@@ -526,36 +547,64 @@ func decodeSourceJSON(raw []byte, out any) error {
 	return nil
 }
 
-func validateSourceOffer(offer ObservedListing, excerpt, pageText string) error {
+// groundOffer requires the quoted excerpt to appear on the page and to name the merchant.
+func groundOffer(offer extractedOffer, pageText string) error {
 	if strings.TrimSpace(offer.ObservedMerchant) == "" || len(offer.ObservedMerchant) > 240 ||
 		strings.TrimSpace(offer.OfferSummary) == "" || len(offer.OfferSummary) > 1000 ||
-		strings.TrimSpace(excerpt) == "" || len(excerpt) > 2600 ||
-		!strings.Contains(pageText, excerpt) || !strings.Contains(excerpt, offer.ObservedMerchant) {
+		strings.TrimSpace(offer.Excerpt) == "" || len(offer.Excerpt) > 2600 ||
+		!strings.Contains(pageText, offer.Excerpt) || !strings.Contains(offer.Excerpt, offer.ObservedMerchant) {
 		return fmt.Errorf("offer or exact excerpt was not grounded in page text")
 	}
-	for _, fact := range []*string{offer.StatedDates, offer.IDProof, offer.LocationScope} {
-		if fact != nil && (strings.TrimSpace(*fact) == "" || !strings.Contains(excerpt, *fact)) {
-			return fmt.Errorf("offer field was not grounded in the excerpt")
+	return nil
+}
+
+// supportedFields removes any value the excerpt does not state and reports each removal.
+func supportedFields(offer extractedOffer) (ObservedListing, []SourceIssue) {
+	listing := offer.ObservedListing
+	var issues []SourceIssue
+	remove := func(field, value string) {
+		issues = append(issues, SourceIssue{Level: IssueField, Stage: StageNormalize, Code: IssueFieldUnstated,
+			Merchant: listing.ObservedMerchant, Field: field, Detail: fmt.Sprintf("%q is not stated in the excerpt", value)})
+	}
+	for _, f := range []struct {
+		name  string
+		value **string
+	}{
+		{"stated_dates", &listing.StatedDates}, {"id_proof", &listing.IDProof}, {"location_scope", &listing.LocationScope},
+	} {
+		if v := *f.value; v != nil && (strings.TrimSpace(*v) == "" || !strings.Contains(offer.Excerpt, *v)) {
+			remove(f.name, *v)
+			*f.value = nil
 		}
 	}
-	if offer.Year != nil && (offer.StatedDates == nil || *offer.Year < 1000 || *offer.Year > 9999 ||
-		!strings.Contains(*offer.StatedDates, strconv.Itoa(*offer.Year))) {
-		return fmt.Errorf("offer year was not stated in the excerpt")
+	if y := listing.Year; y != nil && (listing.StatedDates == nil || *y < 1000 || *y > 9999 ||
+		!strings.Contains(*listing.StatedDates, strconv.Itoa(*y))) {
+		remove("year", strconv.Itoa(*y))
+		listing.Year = nil
 	}
-	for _, date := range []*string{offer.ValidFrom, offer.ValidThrough} {
-		if date == nil {
+	for _, f := range []struct {
+		name  string
+		value **string
+	}{
+		{"valid_from", &listing.ValidFrom}, {"valid_through", &listing.ValidThrough},
+	} {
+		v := *f.value
+		if v == nil {
 			continue
 		}
-		parsed, err := time.Parse(time.DateOnly, *date)
-		if err != nil || offer.Year == nil || parsed.Year() != *offer.Year || offer.StatedDates == nil ||
-			!sourceDateStated(parsed, *offer.StatedDates) {
-			return fmt.Errorf("offer date was not stated in the excerpt")
+		parsed, err := time.Parse(time.DateOnly, *v)
+		if err != nil || listing.Year == nil || parsed.Year() != *listing.Year || listing.StatedDates == nil ||
+			!sourceDateStated(parsed, *listing.StatedDates) {
+			remove(f.name, *v)
+			*f.value = nil
 		}
 	}
-	if offer.ValidFrom != nil && offer.ValidThrough != nil && *offer.ValidFrom > *offer.ValidThrough {
-		return fmt.Errorf("offer validity is reversed")
+	if listing.ValidFrom != nil && listing.ValidThrough != nil && *listing.ValidFrom > *listing.ValidThrough {
+		remove("valid_from", *listing.ValidFrom)
+		remove("valid_through", *listing.ValidThrough)
+		listing.ValidFrom, listing.ValidThrough = nil, nil
 	}
-	return nil
+	return listing, issues
 }
 
 func sourceDateStated(date time.Time, text string) bool {

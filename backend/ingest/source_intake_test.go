@@ -87,8 +87,8 @@ func TestSourcePageChecks(t *testing.T) {
 		{"fetch failure", "", "", "text/html", 503, 0, SourceFetchFailed},
 		{"no candidates", shopPage, `{"candidates":[]}`, "text/html", 200, 0, SourceNoCandidates},
 		{"malformed model response", cafePage, `{"candidates":[{"observed_merchant":"Example Café"}]}`, "text/html", 200, 0, SourceExtractionFailed},
-		{"invented branch", cafePage, strings.ReplaceAll(string(modelExample), `"participating cafés"`, `"Downtown branch"`), "text/html", 200, 0, SourceExtractionFailed},
-		{"fabricated excerpt", shopPage, strings.Replace(shopJSON, "Example Books gives teachers", "Example Books gives anyone", 1), "text/html", 200, 0, SourceExtractionFailed},
+		{"invented branch", cafePage, strings.ReplaceAll(string(modelExample), `"participating cafés"`, `"Downtown branch"`), "text/html", 200, 1, SourceCandidates},
+		{"fabricated excerpt", shopPage, strings.Replace(shopJSON, "Example Books gives teachers", "Example Books gives anyone", 1), "text/html", 200, 1, SourceCandidates},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target, err := ParsePublicSourceURL("https://publisher.example/article?edition=2")
@@ -120,6 +120,15 @@ func TestSourcePageChecks(t *testing.T) {
 				if candidate.Listing.Status != deals.StatusUnverified || candidate.Evidence.EvidenceURL != target.String() ||
 					candidate.Evidence.SourceName != "publisher.example" {
 					t.Fatalf("invalid server-attached provenance or verification: %+v", candidate)
+				}
+				if tc.name == "fabricated excerpt" && candidate.State != CandidateError {
+					t.Fatal("a fabricated quote was accepted")
+				}
+				if tc.name == "invented branch" {
+					if candidate.State == CandidateError || candidate.Listing.LocationScope != nil {
+						t.Fatalf("invented location was not removed: %+v", candidate)
+					}
+					continue
 				}
 				if candidate.Listing.ObservedMerchant == "Example Café" &&
 					(candidate.Listing.LocationScope == nil || *candidate.Listing.LocationScope != "participating cafés") {

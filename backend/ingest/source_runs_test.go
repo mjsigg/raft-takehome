@@ -54,6 +54,7 @@ func TestSourceRunLifecycleAndHops(t *testing.T) {
 			CanonicalURL: canonical, OriginalURL: submitted, Publisher: "runs.example.com",
 			FirstSeenAt: now, LastCheckedAt: now, Outcome: outcome, Candidates: candidates,
 			ParentID: parentID, Depth: depth, runRowID: runID,
+			Issues: []SourceIssue{{Level: IssueField, Stage: StageNormalize, Code: IssueFieldUnstated, Detail: "kept"}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -145,6 +146,9 @@ func TestSourceRunLifecycleAndHops(t *testing.T) {
 	for _, d := range docs {
 		if strings.HasPrefix(d.CanonicalURL, base) {
 			mine++
+			if d.Outcome != SourcePending && (len(d.Issues) != 1 || d.Issues[0].Detail != "kept") {
+				t.Fatalf("issues were not stored: %+v", d.Issues)
+			}
 		}
 	}
 	if mine != 3 {

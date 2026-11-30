@@ -16,7 +16,7 @@ Open **http://localhost:8080** (override host ports with `APP_PORT=8081 POSTGRES
 
 ### Zero-Key Fallback vs. Live AI Keys
 
-The app runs out of the box with **zero API keys** (deterministic triage fallback, local OSM area scanning, multi-year Postgres storage, map & planner). To enable the live AI pipeline, inject the optional keys below.
+The app starts with **zero API keys**: the map, local-shop scan, and a keyword relevance gate work, but extracting offers needs a Claude key, and a new database has no deals yet. To enable the live AI pipeline, inject the optional keys below.
 
 | Env Var | Optional | Enables |
 | :--- | :---: | :--- |
@@ -57,11 +57,13 @@ Track 2: Direct Source Intake (chains, roundups, local news)                    
 - **Editorial-Only, Header-Aware Chunking:**
   HTML extraction strips non-editorial noise (WordPress comment threads, sidebars, forms) and segments large roundups along `h1`/`h2`/`h3` boundaries into parallel `2.6 KB` chunks — preventing `max_tokens` truncation and preserving section context.
 - **Anti-Hallucination & Freshness Guardrails:**
-  - Every extracted offer must carry a verbatim `supporting_excerpt` grounded in the page text.
+  - Every extracted offer must carry a verbatim `supporting_excerpt` grounded in the page text. An offer without one goes to Needs Review.
+  - A date, year, ID, or location the excerpt does not state is removed and flagged; the offer survives.
+  - Problems are saved as issues at the level they affect: run, section, offer, or field. A failed section shows as a warning and does not stop the others.
   - Closed JSON schema enums enforce `scope` (`local` | `national_franchise`), `category` (`food_drink` | `retail` | `service` | `attraction`), and normalized `eligibility` tags (`veterans`, `active_duty`, `reserve_guard`, `military_spouses`, `families_dependents`, `gold_star`).
   - Document-year detection checks the excerpt → URL path → `<title>`/`<h1>` → `publisher_modified_at` and flags stale historical pages (e.g., 2021 articles) with a warning instead of silently promoting them as 2026.
   - Unchanged re-checks short-circuit via SHA-256 `content_hash` (`$0` AI cost).
-  - **Defense-in-Depth Human Override:** Reviewers can consciously bypass a System 1 (`irrelevant`) block via `Human Override: Bypass Gate & Extract →` (recorded audibly as `gate_provider = "human_override"`). Downstream schema enforcement and verbatim grounding remain active, so even an accidental override on an off-topic page still yields `0` ungrounded deals.
+  - **Defense-in-Depth Human Override:** Reviewers can consciously bypass a System 1 (`irrelevant`) block via `Human Override: Bypass Gate & Extract →` (recorded as `gate_provider = "human_override"`). Downstream schema enforcement and verbatim grounding remain active, so an ungrounded offer can only reach Needs Review.
 
 ---
 
@@ -74,7 +76,7 @@ Track 2: Direct Source Intake (chains, roundups, local news)                    
    - Independent `Human ✓` and `AI ✓` verification badges + Claude AI timed itinerary generator.
 2. **Find & Add Deals:**
    - Full-viewport 2-pane TUI with live SSE stage streaming, elapsed timers, model selector (`⚙`), left-pane status filters (`All` / `OK` / `Warn` / `Errors`), and right-pane artifact inspector.
-   - **CompareAndPromote** partitions candidates into **New Ready** (with `Select all` + `Verify & Promote All`), **Needs Review** (yellow manual fix-and-promote with Parse-Don't-Validate re-checking), and **Skipped · In DB** (automatic Postgres deduplication).
+   - **CompareAndPromote** partitions candidates into **New Ready** (with `Select all` + `Verify & Promote All`; currently fills a missing year, category, or scope with a default), **Needs Review** (yellow manual fix-and-promote with Parse-Don't-Validate re-checking), and **Skipped · In DB** (automatic Postgres deduplication).
 
 ---
 
@@ -87,7 +89,7 @@ All routes are centralized in [backend/server/routes.go](backend/server/routes.g
 | `GET /api/health` | Service health, active providers, configured timezone |
 | `GET /api/metros` | Supported metros metadata |
 | `GET /api/deals` | Registered deals with `ai_verified`, `human_verified`, `phone`, `website_url`, `socials`, and `evidence_url` |
-| `GET /api/planner` | Multi-year business participation summary |
+| `GET /api/planner` | Multi-year participation summary for businesses with a location |
 | `POST /api/ai/itinerary` | Synthesize timed Veterans Day route + Google Maps directions URL |
 | `GET /api/source-documents` | List registered source checks with `already_in_db` candidate flags |
 | `POST /api/source-documents` | Run the 5-stage pipeline (supports `Accept: text/event-stream` for live SSE + depth-1 hops) |
@@ -109,3 +111,12 @@ Run `make` to list targets. The common ones:
 | `make test` | Backend vet and tests, frontend typecheck |
 
 Ports default to 8080 (app) and 5433 (Postgres), for example `make up APP_PORT=8090`. Set `RAFT_SOURCE_TEST_DATABASE_URL` to a disposable PostgreSQL database to also run the database tests.
+
+## Status and Known Limits
+
+- Promoted deals have no map location yet, so they appear in the deals list but not as pins, and not in the planner.
+- Grounding rejects some valid offers, for example when the excerpt omits the merchant's name.
+- Reliability scoring, triage, and live-update endpoints exist but have no UI.
+- The app has no login, so the GCP overlay is read-only.
+
+See [decisions.md](playbook/architecture/decisions.md) for the full list and the reasoning.

@@ -1129,7 +1129,30 @@ function StageInspector({
             <span className="tui-dim">System 2 schema-enforced JSON + verbatim grounding</span>
           </div>
           <dl className="tui-kv">
+            <dt>status</dt>
+            <dd>
+              <span className={
+                doc.outcome === 'candidates_produced'
+                  ? 'tui-mark-ok'
+                  : doc.outcome === 'extraction_failed'
+                    ? 'tui-err-line'
+                    : 'tui-verb'
+              }>
+                {OUTCOME_LABELS[doc.outcome]} ({doc.outcome})
+              </span>
+            </dd>
+            <dt>reason</dt>
+            <dd>
+              {doc.last_error
+                ? doc.last_error
+                : doc.outcome === 'no_candidates'
+                  ? `Claude checked ${formatBytes(doc.content_bytes)}${doc.gate_provider === 'human_override' ? ' after human gate override' : ''} and returned 0 grounded offers.`
+                  : doc.outcome === 'candidates_produced'
+                    ? `Extracted ${doc.candidates.length} candidate(s) via ${doc.extraction_method || 'claude'}${doc.gate_provider === 'human_override' ? ' (human gate override)' : ''}.`
+                    : OUTCOME_LABELS[doc.outcome]}
+            </dd>
             <dt>source</dt><dd><a href={doc.canonical_url} target="_blank" rel="noopener noreferrer">{doc.canonical_url} ↗</a></dd>
+            <dt>gate</dt><dd>{doc.gate_provider || 'none'}{doc.gate_kind ? ` · ${doc.gate_kind}` : ''}</dd>
             <dt>method</dt><dd>{doc.extraction_method || 'none'}</dd>
             <dt>extracted</dt><dd>{formatTime(doc.last_extracted_at, timezone)}</dd>
             <dt>candidates</dt><dd>{doc.candidates.length}</dd>
@@ -1149,10 +1172,10 @@ function StageInspector({
             </details>
           )}
           {prompts?.normalize_prompt && (
-            <div className="tui-artifact-box">
-              <div className="tui-col-label">System 2 prompt</div>
+            <details className="tui-raw-json">
+              <summary>System 2 prompt</summary>
               <pre>{prompts.normalize_prompt}</pre>
-            </div>
+            </details>
           )}
           {prompts?.normalize_schema !== undefined && (
             <details className="tui-raw-json">

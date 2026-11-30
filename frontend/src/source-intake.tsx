@@ -24,6 +24,7 @@ type SourceCandidate = {
   warning?: string;
   overridable?: boolean;
   already_in_db?: boolean;
+  db_match?: 'saved' | 'possible';
   listing: {
     observed_merchant: string;
     offer_summary: string;
@@ -78,6 +79,7 @@ type SourceDocument = {
   gate_confidence?: number | null;
   gate_kind?: string;
   human_override?: { reason: string; username: string; at: string; problem: string };
+  coverage?: { blocks: number; cited: number; uncited: Array<{ id: string; kind: string; text: string }> };
   content_hash?: string;
   content_bytes?: number;
   text_preview?: string;
@@ -298,6 +300,38 @@ function formatDuration(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+type OfferTally = { found: number; saved: number; possible: number; ready: number; review: number };
+
+// A doubted offer stays in review even when its business is already saved.
+function offerGroup(c: SourceCandidate): Exclude<keyof OfferTally, 'found'> {
+  if (c.db_match === 'saved') return 'saved';
+  if (c.state === 'error') return 'review';
+  return c.db_match === 'possible' ? 'possible' : 'ready';
+}
+
+function isMatched(c: SourceCandidate): boolean {
+  return offerGroup(c) === 'saved' || offerGroup(c) === 'possible';
+}
+
+// Every offer is in exactly one group, so the groups add up to found.
+function tallyOffers(doc: SourceDocument): OfferTally {
+  const tally = { found: doc.candidates.length, saved: 0, possible: 0, ready: 0, review: 0 };
+  for (const c of doc.candidates) {
+    tally[offerGroup(c)]++;
+  }
+  return tally;
+}
+
+function tallyText(t: OfferTally): string {
+  const parts = [
+    t.saved > 0 ? `${t.saved} saved` : '',
+    t.possible > 0 ? `${t.possible} possible match` : '',
+    t.ready > 0 ? `${t.ready} ready` : '',
+    t.review > 0 ? `${t.review} review` : '',
+  ].filter(Boolean);
+  return `${t.found} found = ${parts.join(' + ')}`;
+}
+
 function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, number>>): Array<{ key: StageKey; title: string; summary: string; elapsed: string; state: StageState }> {
   if (doc.outcome === 'pending') {
     const running = doc.run_state === 'running';
@@ -365,9 +399,11 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
       break;
   }
 
-  const promoteState: StageState = doc.candidates.length > 0 ? 'review' : 'skip';
+  // Done only when every offer found is saved.
+  const tally = tallyOffers(doc);
+  const promoteState: StageState = tally.found === 0 ? 'skip' : tally.saved === tally.found ? 'ok' : 'review';
   const promoteSummary = doc.candidates.length > 0
-    ? `${readyCount} ready${reviewCount > 0 ? ` · ${reviewCount} need review` : ''}`
+    ? tallyText(tally)
     : 'no candidates';
 
   return [
@@ -835,15 +871,17 @@ function PromoteCandidateList({
   doc,
   busy,
   onDeepCheck,
+  onChanged,
 }: {
   doc: SourceDocument;
   busy: boolean;
+  onChanged: (docID: string) => void;
   onDeepCheck: (detailURL: string, merchant: string) => void;
 }) {
   const defaultScope: (typeof SCOPES)[number] = doc.gate_kind === 'roundup' ? 'national_franchise' : 'local';
   const [filter, setFilter] = useState<'pending' | 'ready' | 'review' | 'in_db'>('pending');
   const [promoted, setPromoted] = useState<Set<number>>(() => new Set(
-    doc.candidates.map((c, idx) => (c.already_in_db ? idx : -1)).filter(idx => idx >= 0),
+    doc.candidates.map((c, idx) => (isMatched(c) ? idx : -1)).filter(idx => idx >= 0),
   ));
 
   const inDBIndices = doc.candidates
@@ -864,7 +902,7 @@ function PromoteCandidateList({
 
   useEffect(() => {
     const existing = new Set(
-      doc.candidates.map((c, idx) => (c.already_in_db ? idx : -1)).filter(idx => idx >= 0),
+      doc.candidates.map((c, idx) => (isMatched(c) ? idx : -1)).filter(idx => idx >= 0),
     );
     const freshReady = doc.candidates
       .map((c, idx) => (!existing.has(idx) && c.state !== 'error' ? idx : -1))
@@ -917,6 +955,7 @@ function PromoteCandidateList({
       });
       if (res.ok) {
         setAddedOffers(prev => new Set(prev).add(idx));
+        onChanged(doc.id);
         return;
       }
       const problem: { error?: string } = await res.json().catch(() => ({}));
@@ -964,6 +1003,7 @@ function PromoteCandidateList({
       }
     }
 
+    if (done > 0) onChanged(doc.id);
     setBulkBusy(false);
     setBulkProgress(done > 0 ? `Promoted ${done} deal${done === 1 ? '' : 's'} ✓` : '');
     if (failed > 0) {
@@ -993,7 +1033,7 @@ function PromoteCandidateList({
           Needs review ({reviewNewIndices.length})
         </button>
         <button type="button" className={`tui-filter-chip${filter === 'in_db' ? ' tui-filter-chip--active' : ''}`} onClick={() => setFilter('in_db')}>
-          Skipped · In DB ({inDBIndices.length})
+          Saved or possible match ({inDBIndices.length})
         </button>
       </div>
 
@@ -1025,7 +1065,7 @@ function PromoteCandidateList({
       {bulkError && <p className="tui-err-line">{bulkError}</p>}
 
       {pendingCount === 0 && filter !== 'in_db' && (
-        <p className="tui-dim">All {inDBIndices.length} extracted deals from this source are already in the database (skipped).</p>
+        <p className="tui-dim">All {inDBIndices.length} extracted deals from this source are saved, or may match a saved deal.</p>
       )}
 
       {visibleReview.length > 0 && (
@@ -1048,7 +1088,10 @@ function PromoteCandidateList({
                 selected={selected.has(idx)}
                 externalPromoted={promoted.has(idx)}
                 onToggleSelect={() => toggleOne(idx)}
-                onPromoted={() => setPromoted(prev => new Set(prev).add(idx))}
+                onPromoted={() => {
+                  setPromoted(prev => new Set(prev).add(idx));
+                  onChanged(doc.id);
+                }}
                 onDeepCheck={onDeepCheck}
               />
             ))}
@@ -1076,7 +1119,10 @@ function PromoteCandidateList({
                 selected={selected.has(idx)}
                 externalPromoted={promoted.has(idx)}
                 onToggleSelect={() => toggleOne(idx)}
-                onPromoted={() => setPromoted(prev => new Set(prev).add(idx))}
+                onPromoted={() => {
+                  setPromoted(prev => new Set(prev).add(idx));
+                  onChanged(doc.id);
+                }}
                 onDeepCheck={onDeepCheck}
               />
             ))}
@@ -1088,7 +1134,7 @@ function PromoteCandidateList({
         <div className="tui-partition">
           <div className="tui-partition-head">
             <span className="tui-partition-title tui-dim">
-              Already in DB · Skipped ({visibleInDB.length})
+              Saved · Possible match ({visibleInDB.length})
             </span>
             <span className="tui-mark tui-mark-ok">✓</span>
           </div>
@@ -1100,12 +1146,14 @@ function PromoteCandidateList({
                   {' · '}
                   <span className="tui-dim">{doc.candidates[idx].listing.offer_summary}</span>
                 </span>
-                {doc.candidates[idx].citations && !doc.candidates[idx].error && !addedOffers.has(idx) && (
+                {doc.candidates[idx].db_match === 'possible' && doc.candidates[idx].citations && !doc.candidates[idx].error && !addedOffers.has(idx) && (
                   <button type="button" className="tui-link-btn" disabled={bulkBusy} onClick={() => void addAnotherOffer(idx)}>
                     Add as another offer
                   </button>
                 )}
-                <span className="tui-mark-ok">{addedOffers.has(idx) ? 'Added ✓' : 'In DB ✓'}</span>
+                <span className={doc.candidates[idx].db_match === 'possible' && !addedOffers.has(idx) ? 'tui-dim' : 'tui-mark-ok'}>
+                  {addedOffers.has(idx) ? 'Added ✓' : doc.candidates[idx].db_match === 'possible' ? 'Possible match' : 'Saved ✓'}
+                </span>
               </div>
             ))}
           </div>
@@ -1145,6 +1193,7 @@ function StageInspector({
   busy,
   onDeepCheck,
   onBypassGate,
+  onChanged,
   onFollowLinks,
   linksPerRun,
 }: {
@@ -1155,6 +1204,7 @@ function StageInspector({
   busy: boolean;
   onDeepCheck: (detailURL: string, merchant: string) => void;
   onBypassGate: (sourceURL: string, reason: string) => void;
+  onChanged: (docID: string) => void;
   onFollowLinks: (sourceURL: string) => void;
   linksPerRun: number;
 }) {
@@ -1308,7 +1358,13 @@ function StageInspector({
             <dt>gate</dt><dd>{doc.gate_provider || 'none'}{doc.gate_kind ? ` · ${doc.gate_kind}` : ''}</dd>
             <dt>method</dt><dd>{doc.extraction_method || 'none'}</dd>
             <dt>extracted</dt><dd>{formatTime(doc.last_extracted_at, timezone)}</dd>
-            <dt>candidates</dt><dd>{doc.candidates.length}</dd>
+            <dt>offers</dt><dd>{doc.candidates.length > 0 ? tallyText(tallyOffers(doc)) : '0 found'}</dd>
+            {doc.coverage && (
+              <>
+                <dt>coverage</dt>
+                <dd>{doc.coverage.cited} of {doc.coverage.blocks} text blocks cited by an offer</dd>
+              </>
+            )}
             {doc.focus_merchant && (
               <>
                 <dt>focus</dt><dd>{doc.focus_merchant}</dd>
@@ -1324,6 +1380,14 @@ function StageInspector({
               </>
             )}
           </dl>
+          {doc.coverage && doc.coverage.uncited.length > 0 && (
+            <details className="tui-raw-json">
+              <summary>Not cited by any offer ({doc.coverage.uncited.length} blocks). Skim for missed offers</summary>
+              <ul className="tui-uncited">
+                {doc.coverage.uncited.map(b => <li key={b.id}><span className="tui-dim">{b.id}</span> {b.text}</li>)}
+              </ul>
+            </details>
+          )}
           {doc.links && doc.links.followed < doc.links.total && (
             <div className="tui-bulk-bar">
               <span className="tui-dim">{doc.links.total - doc.links.followed} child links not checked yet. Each one can use a Claude call.</span>
@@ -1447,7 +1511,7 @@ function StageInspector({
             <span className="tui-verb">CompareAndPromote</span>
             <span className="tui-dim">Human-in-the-Loop verification → deals</span>
           </div>
-          <PromoteCandidateList doc={doc} busy={busy} onDeepCheck={onDeepCheck} />
+          <PromoteCandidateList doc={doc} busy={busy} onDeepCheck={onDeepCheck} onChanged={onChanged} />
         </div>
       );
   }
@@ -1533,6 +1597,19 @@ export function SourceIntake({
     void loadHistory();
     return () => controller.abort();
   }, []);
+
+  // Promoting changes what is saved, so read the document again.
+  async function refreshDoc(docID: string) {
+    try {
+      const response = await fetch(SOURCE_ENDPOINT);
+      if (!response.ok) return;
+      const parsed = parseSourceList(await response.json());
+      const doc = parsed.ok ? parsed.value.documents.find(d => d.id === docID) : undefined;
+      if (doc) setRuns(prev => prev.map(item => (item.status === 'done' && item.doc.id === docID ? { ...item, doc } : item)));
+    } catch {
+      // The promotion itself succeeded; the counts catch up on the next load.
+    }
+  }
 
   async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean; overrideReason?: string; parentID?: string; followLinks?: boolean }) {
     const trimmed = rawURL.trim();
@@ -1940,7 +2017,7 @@ export function SourceIntake({
                 const st = deriveStages(r.doc, r.timings);
                 if (st.some(s => s.state === 'fail')) return 'fail';
                 if (st.some(s => s.state === 'warn')) return 'warn';
-                return 'ok';
+                return 'ok'; // includes runs still waiting for a decision
               };
               const okCount = runs.filter(r => classifyRun(r) === 'ok').length;
               const warnCount = runs.filter(r => classifyRun(r) === 'warn').length;
@@ -1951,7 +2028,7 @@ export function SourceIntake({
                     All ({runs.length})
                   </button>
                   <button type="button" className={`tui-filter-chip tui-filter-chip--ok${runFilter === 'ok' ? ' tui-filter-chip--active' : ''}`} onClick={() => setRunFilter('ok')}>
-                    OK ({okCount})
+                    No problems ({okCount})
                   </button>
                   <button type="button" className={`tui-filter-chip tui-filter-chip--warn${runFilter === 'warn' ? ' tui-filter-chip--active' : ''}`} onClick={() => setRunFilter('warn')}>
                     Warn ({warnCount})
@@ -2029,7 +2106,9 @@ export function SourceIntake({
                 ? 'fail'
                 : stages.some(s => s.state === 'warn')
                   ? 'warn'
-                  : 'ok';
+                  : stages.some(s => s.state === 'review')
+                    ? 'review'
+                    : 'ok';
               return (
                 <div key={run.key} className={`tui-run-block tui-run-block--${runTone}${isSelectedRun ? ' tui-run-block--active' : ''}${childClass}`}>
                   <button
@@ -2091,6 +2170,7 @@ export function SourceIntake({
                 onDeepCheck={(detailURL, merchant) => {
                   void submitURL(detailURL, { focusMerchant: merchant, depth: 1, parentID: activeRun.doc.id });
                 }}
+                onChanged={docID => void refreshDoc(docID)}
                 onBypassGate={(sourceURL, reason) => {
                   void submitURL(sourceURL, { bypassGate: true, overrideReason: reason });
                 }}
@@ -2113,6 +2193,7 @@ export function SourceIntake({
                     onDeepCheck={(detailURL, merchant) => {
                       void submitURL(detailURL, { focusMerchant: merchant, depth: 1 });
                     }}
+                    onChanged={docID => void refreshDoc(docID)}
                     onBypassGate={(sourceURL, reason) => {
                       void submitURL(sourceURL, { bypassGate: true, overrideReason: reason });
                     }}

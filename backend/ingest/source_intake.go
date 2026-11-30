@@ -110,6 +110,7 @@ type SourceDocument struct {
 	// NormalizePrompt is the exact System 2 prompt for this document, including any merchant focus.
 	NormalizePrompt string     `json:"normalize_prompt,omitempty"`
 	Links           *LinkStats `json:"links,omitempty"`
+	Coverage        *Coverage  `json:"coverage,omitempty"`
 
 	runRowID string
 }
@@ -514,7 +515,7 @@ func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalU
 		       last_extracted_at, publisher_modified_at, extraction_method,
 		       gate_provider, gate_confidence, gate_kind, content_hash,
 		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
-		       run_state, COALESCE(parent_id::text, ''), depth, focus_merchant, issues, human_override
+		       run_state, COALESCE(parent_id::text, ''), depth, focus_merchant, issues, human_override, blocks
 		FROM source_documents
 		WHERE canonical_url = $1`, canonicalURL,
 	).Scan(
@@ -522,7 +523,7 @@ func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalU
 		&doc.FirstSeenAt, &doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt,
 		&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
 		&doc.ContentHash, &doc.ContentBytes, &doc.TextPreview, &doc.LastError, &doc.Outcome, &doc.Candidates,
-		&doc.RunState, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues, &doc.Override,
+		&doc.RunState, &doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.Issues, &doc.Override, &doc.Blocks,
 	)
 	if err != nil {
 		return SourceDocument{}, false

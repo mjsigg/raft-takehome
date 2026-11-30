@@ -1,6 +1,57 @@
 # Devlog — raft-takehome
 
-## 2026-11-29 — Run Lifecycle, Config, Pipeline Stages (Pick Up Here)
+## 2026-11-30 — Pick Up Here
+
+Branch `source-run-lifecycle`, not pushed. Last commit `561765c` (includes the `gcp-hosting` merge). GitHub still has only the early docs.
+
+### Do first
+1. **Commit the working tree** (asked; Michael has not answered). It holds: an override covers one run only, offer counts that add up, block coverage, and this bookmark. All tests passed on 2026-11-29; rerun `make test`.
+2. **Build "Resolve with AI"** once Michael says go. Design: [resolve-with-ai.md](playbook/design/resolve-with-ai.md).
+
+### How it works now
+Page -> numbered blocks (`source_blocks.go`) -> Claude cites block IDs (`source_citations.go`) -> Go parses (`ParseCitedOffer`) -> Jev judges each offer (`source_judge.go`) -> a person promotes (`promotable.go`: `GroundedOffer` or `HumanOverride`). The quotes path is deleted. Details and measurements are in the next section, oldest first; its "Verified", "Not verified", and "Environment notes" predate this work.
+
+### Test it
+Run operations: [local-runs.md](playbook/ops/local-runs.md).
+- **App with keys:** http://localhost:8091, Compose project `raft-test`, Postgres on 5546. It runs the **uncommitted** code. Rebuild: `make up-ai COMPOSE_PROJECT_NAME=raft-test APP_PORT=8091 POSTGRES_PORT=5546`. Check that no run is active first; a rebuild or page reload interrupts child checks.
+- `make test`; `make answer-key RUNS=1` (calls Claude and Jev). Database tests need `RAFT_SOURCE_TEST_DATABASE_URL` pointing at a throwaway Postgres.
+- Reviewer path: `docker compose up --build` on a fresh clone (verified with no keys; the database starts empty).
+
+### Verified in the browser on 8091
+example.com is blocked and asks for an override reason; page override and offer override record username, date, and reason; VA Year-Round holds every offer; VA News, Dinova, and The Alamo extract correctly; counts add up.
+
+### Not verified
+- Military.com and Yahoo in the browser on the new path. YouTube ran once and found no offers; not investigated.
+- A page override reloaded from the database is seen in the browser but has no automated test. Refusing altered evidence is covered by tests, not tried in the browser.
+- `make run` / `make run-ai`, the seed file, and a server dying mid-run.
+
+### Known problems
+- Jev wrongly holds good offers whose business name is in a heading like "Name – Free Item" (Dinova).
+- Child links: each run follows only the first three. Bob Evans and AAFES child pages were blocked as off-topic; Applebee's returns 403. The interrupted Bonefish child was probably Claude reloading the test tab.
+- The test database on 8091 still has a wrong "Restaurants" deal and a Hacienda override made while testing.
+- No map pins: deals have no coordinates (decisions.md, known gap 3).
+- Overpass categories: `shop=bakery` and `shop=coffee` become retail, hotels become attractions, unknown becomes food.
+
+### Waiting on Michael
+- Commit, and go on "Resolve with AI" (cap of 20 per request?).
+- Review the answer-key labels in `backend/ingest/testdata/answer-key/key.json`; Claude wrote them.
+- Categories: are the four right, with a secondary label (OSM tag words, one tag -> category table) on the business?
+- Year-round discounts stay held on purpose, for the override demo.
+- Stop the old `map-poc` process (PID 69045) that holds port 8080? Until then use `APP_PORT=8081`. The main dev database is at schema 9; the first `make up-ai` migrates it.
+- The worktree `~/workspace/raft-takehome-gcp` still has its own uncommitted files (copied here as of 2026-11-29 23:01). Another session may own it.
+- Cloud SQL `raft-db` bills now (about $10 a month, estimated) and is unused.
+
+### Then, for the submission
+1. Seed data, so a first launch is not empty.
+2. Locations: no fake 0,0; show unplaced deals; optional place-on-map.
+3. Bulk promote: hold deals missing year, category, or scope instead of guessing.
+4. Category table.
+5. Second view: reliability grades and a multi-year grid.
+6. Push, clean Compose check, invite the five reviewers, optional video.
+
+---
+
+## 2026-11-29 — Run Lifecycle, Blocks, Jev, Overrides (history)
 
 Branch `source-run-lifecycle`, not pushed. `main` is also 2 commits ahead of GitHub, which has only the docs. Architecture and known gaps: [decisions.md](playbook/architecture/decisions.md).
 
@@ -30,6 +81,8 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - **Browser, stack `raft-test` on 8091 (migrations 012 to 014 applied, 64 deals kept):** example.com page override records username and reason and still finds nothing; Dinova held 4 of 30 and Hacienda's burrito was vouched for and shows the override badge; VA Year-Round held all 173, with 1 section failed; VA News 64 passed, 2 held, 1 warned, Freddy's, AAFES, and Prince St. Pizza correct. The wrong "Restaurants" deal from the first run is still in that test database.
 - **Quotes path deleted.** One extraction path remains. Offers saved before blocks cite nothing, so they must be checked again before they can be promoted.
 - **`gcp-hosting` merged** (through e9917a1), plus that worktree's uncommitted Dockerfile, entrypoint, and hosting notes as of 23:01 on 2026-11-29. Verified: the image builds with and without BuildKit, and a clean no-key `docker compose up --build` migrates to 14, serves the app, and blocks example.com. Compose does not pass a bws token, so local runs never use the cloud database. Nothing was deployed.
+- **An override covers one run.** A cached overridden result used to be reused, so a plain re-run of example.com showed an override nobody made, with no name. Found by Michael in the browser; overridden results are no longer reused (tested).
+- **Counts that add up:** every offer is saved, possible match, ready, or review; CompareAndPromote shows a check only when all are saved. Normalize shows how many text blocks any offer cites and lists the rest. The browser re-reads a page after promoting.
 - **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, `down`, `logs`, `db`, `build`, `test`.
 
 ### Verified
@@ -45,7 +98,7 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - Test stack: Compose project `raft-verify` on ports 8090 and 5545, with keys, running the code from before the stage restructure. Rebuild with `make up-ai COMPOSE_PROJECT_NAME=raft-verify APP_PORT=8090 POSTGRES_PORT=5545`. Remove it and its data with `docker compose -p raft-verify down -v`. Its military.com result predates issues and will be reused; use a gate bypass or a fresh stack for a live check.
 - An old `map-poc` process (PID 69045) holds port 8080.
 
-### Next Steps
+### Next Steps (superseded by 2026-11-30)
 1. **Review the answer key** labels, then decide whether to keep service modes (dine-in, in-store) out of `location_scope`.
 2. **Location (optional, never required):** null coordinates, planner includes unplaced businesses, a "Location not stated" group, and an optional place-on-map click at promotion.
 3. **Seed data** on first launch, with sample data labeled and unsourced listings removed.

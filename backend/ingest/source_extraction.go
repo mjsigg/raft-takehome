@@ -153,11 +153,20 @@ const (
 	CandidateError      CandidateState = "error"
 )
 
+// DBMatch says how an offer relates to the saved deals. It is worked out on each read.
+type DBMatch string
+
+const (
+	DBSaved    DBMatch = "saved"    // this exact offer
+	DBPossible DBMatch = "possible" // the same business; a person must say if it is the same offer
+)
+
 type SourceCandidate struct {
 	State         CandidateState    `json:"state"`
 	MissingFields []string          `json:"missing_fields,omitempty"`
 	Error         string            `json:"error,omitempty"`
 	AlreadyInDB   bool              `json:"already_in_db,omitempty"`
+	DBMatch       DBMatch           `json:"db_match,omitempty"`
 	Listing       SourceListing     `json:"listing"`
 	Evidence      deals.Evidence    `json:"evidence"`
 	DetailURL     string            `json:"detail_url,omitempty"`

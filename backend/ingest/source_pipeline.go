@@ -221,6 +221,10 @@ func reusableResult(doc SourceDocument, opts SourceOptions) *SourceDocument {
 	if opts.BypassGate || cached == nil || cached.ContentHash == "" || cached.ContentHash != doc.ContentHash {
 		return nil
 	}
+	// An override covers one run. The next run must face the page check again.
+	if cached.GateProvider == gateHumanOverride {
+		return nil
+	}
 	if cached.FocusMerchant != "" && cached.FocusMerchant != doc.FocusMerchant {
 		return nil
 	}

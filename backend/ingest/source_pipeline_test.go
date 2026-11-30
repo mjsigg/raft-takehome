@@ -194,6 +194,8 @@ func TestIncompleteResultsAreNotReused(t *testing.T) {
 		{"unread section", SourceDocument{Outcome: SourceCandidates, Candidates: passed, Issues: []SourceIssue{{Level: IssueSection}}}, false},
 		{"nothing passed", SourceDocument{Outcome: SourceCandidates, Candidates: []SourceCandidate{{State: CandidateError}}}, false},
 		{"blocked page", SourceDocument{Outcome: SourceIrrelevant}, true},
+		{"overridden page", SourceDocument{Outcome: SourceCandidates, Candidates: passed, GateProvider: gateHumanOverride}, false},
+		{"overridden page, no offers", SourceDocument{Outcome: SourceNoCandidates, GateProvider: gateHumanOverride}, false},
 		{"failed run", SourceDocument{Outcome: SourceExtractionFailed}, false},
 	} {
 		tc.cached.ContentHash = "same"

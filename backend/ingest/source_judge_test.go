@@ -44,6 +44,11 @@ func TestPageOverrideStillJudgesOffers(t *testing.T) {
 	if doc.Override == nil || doc.Override.Username != "sam" || doc.Override.Problem != "page check said unrelated (0.00)" {
 		t.Fatalf("page override was not recorded: %+v", doc.Override)
 	}
+	// Running the page again without an override faces the page check, even though the text is unchanged.
+	again := checkPublicSource(context.Background(), client, target, blocked, model, 96<<10, SourceOptions{Limits: testLimits, CachedDoc: &doc}, nil)
+	if again.Outcome != SourceIrrelevant || again.GateProvider != ai.ProviderJev || again.Override != nil {
+		t.Fatalf("an earlier override was reused: %s %s %+v", again.Outcome, again.GateProvider, again.Override)
+	}
 	if len(doc.Candidates) != 1 || doc.Candidates[0].State != CandidateError || !doc.Candidates[0].Overridable {
 		t.Fatalf("%+v", doc.Candidates)
 	}

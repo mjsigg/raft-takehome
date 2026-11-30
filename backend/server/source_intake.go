@@ -112,7 +112,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 				writeError(w, http.StatusServiceUnavailable, "Could not load source documents.")
 				return
 			}
-			markCandidatesInDB(ctx, pool, docs)
+			annotateDocuments(ctx, pool, docs)
 			response.Documents = docs
 		}
 		writeJSON(w, http.StatusOK, response)
@@ -201,7 +201,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			sendEvent := func(ev ingest.StageEvent) {
 				if ev.Document != nil && len(ev.Document.Candidates) > 0 {
 					slice := []ingest.SourceDocument{*ev.Document}
-					markCandidatesInDB(r.Context(), pool, slice)
+					annotateDocuments(r.Context(), pool, slice)
 					ev.Document = &slice[0]
 				}
 				payload, err := json.Marshal(ev)
@@ -257,7 +257,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			return
 		}
 		slice := []ingest.SourceDocument{document}
-		markCandidatesInDB(r.Context(), pool, slice)
+		annotateDocuments(r.Context(), pool, slice)
 		writeJSON(w, http.StatusOK, slice[0])
 	})
 
@@ -462,7 +462,12 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 	})
 }
 
-func markCandidatesInDB(ctx context.Context, pool *pgxpool.Pool, docs []ingest.SourceDocument) {
+// annotateDocuments adds what is worked out on read: page coverage, and how each offer relates to
+// the saved deals.
+func annotateDocuments(ctx context.Context, pool *pgxpool.Pool, docs []ingest.SourceDocument) {
+	for i := range docs {
+		docs[i].Coverage = ingest.PageCoverage(docs[i])
+	}
 	if pool == nil || len(docs) == 0 {
 		return
 	}
@@ -501,7 +506,13 @@ func markCandidatesInDB(ctx context.Context, pool *pgxpool.Pool, docs []ingest.S
 			sibling := key != deals.MainOffer && !slices.ContainsFunc(offers, func(o savedOffer) bool {
 				return o.key == deals.MainOffer || !slices.Contains(o.urls, docs[i].CanonicalURL)
 			})
-			c.AlreadyInDB = same || !sibling
+			switch {
+			case same && key != deals.MainOffer:
+				c.DBMatch = ingest.DBSaved
+			case same || !sibling:
+				c.DBMatch = ingest.DBPossible
+			}
+			c.AlreadyInDB = c.DBMatch != ""
 		}
 	}
 }

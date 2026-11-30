@@ -30,12 +30,12 @@ Five stages. The first four are automated in `ingest/source_pipeline.go`; the fi
 | VerifyURL | `fetchPage` | HTML page from a public address |
 | Extract | `extractText` | cleaned text, hash, sections, links, year |
 | VerifyContent | `checkRelevance` | Jev verdict (or the keyword fallback) |
-| Normalize | `normalizeOffers` | offers and issues from Claude |
+| Normalize | `normalizeOffers` | offers Claude cited by block, judged by Jev, and issues |
 | CompareAndPromote | `PromoteCandidate` | business, listing, and evidence rows |
 
 - **Stages return values.** Only `checkPublicSource` changes the document and reports progress.
 - **Jev before Claude:** most crawled pages have no offer, so a cheap gate runs first.
-- **Unchanged pages reuse the last result** by content hash, unless sections were unread or nothing passed.
+- **Unchanged pages reuse the last result** by content hash, unless sections were unread, nothing passed, or a person overrode the page check. An override covers one run.
 - **Child links:** Go code, not the prompt, matches page links to offers. Each run follows the next `child_links_per_run` unchecked links, one level deep.
 - **`testdata/pipeline-trace.txt`** pins events and document state for 23 ways a check can end. `UPDATE_PIPELINE_TRACE=1 go test ./ingest -run TestPipelineTrace` accepts an intended change; review the diff.
 
@@ -45,8 +45,8 @@ Five stages. The first four are automated in `ingest/source_pipeline.go`; the fi
 | :--- | :--- | :--- |
 | run | fetch failed, timeout, gate error | check fails |
 | section | Claude call failed, section over the limit | warning; other sections continue |
-| offer | quote is not on the page | Needs Review |
-| field | date, year, ID, or location not in the quote | value removed and flagged; offer survives |
+| offer | cited blocks do not name the merchant, or Jev doubts it | Needs Review |
+| field | date, year, ID, or location not in the cited blocks | value removed and flagged; offer survives |
 
 **"Passed" means** the offer cites real page blocks, those blocks or the headings above them name the merchant (`ParseCitedOffer`), and Jev does not doubt the merchant or that it is a Veterans Day offer (`judgeOffers`, only with a Jev key). It does not mean the offer is complete or correctly classified.
 

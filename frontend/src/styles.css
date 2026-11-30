@@ -611,6 +611,7 @@ li.place-row:not(.place-row--group):hover { background: #f4faf7; }
 .tui-run-block--child { margin-left: 18px; }
 .tui-run-block--fail { border-left: 3px solid #f85149; }
 .tui-run-block--warn { border-left: 3px solid #e3b341; }
+.tui-run-block--review { border-left: 3px solid #58a6ff; }
 .tui-run-block--ok { border-left: 3px solid #2ea043; }
 .tui-partitions { display: grid; gap: 12px; }
 .tui-partition {
@@ -864,6 +865,7 @@ li.place-row:not(.place-row--group):hover { background: #f4faf7; }
 .tui-promote-btn:hover:not(:disabled) { background: #2ea043; }
 .tui-promote-btn:disabled { opacity: 0.55; cursor: default; }
 .tui-warn-line { margin: 0 0 6px; color: #e3b341; font-size: 0.82rem; }
+.tui-uncited { margin: 6px 0 0; padding-left: 18px; color: #c9d1d9; font-size: 0.8rem; }
 .tui-override-input {
   min-width: 220px;
   padding: 4px 8px;

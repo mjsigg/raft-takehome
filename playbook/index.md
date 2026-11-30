@@ -14,7 +14,7 @@ Follows the global playbook format (`~/workspace/first-mate/playbook/index.md`):
 
 ## Active Footguns
 
-*(None currently open.)*
+- **Local server output is lost when the terminal closes.** Symptom: a source run ends with no outcome and no log explains why (2026-11-29, 110 Grill child run). Workaround: start the server with `make run` or `make run-ai` so output lands in `backend/logs/server.log`. Resolution: find out why that server process stopped; the cause is still unknown.
 
 ## Topics
 

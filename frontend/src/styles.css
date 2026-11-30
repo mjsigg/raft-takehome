@@ -607,6 +607,8 @@ li.place-row:not(.place-row--group):hover { background: #f4faf7; }
 .tui-mark-skip { color: #6e7681; }
 .tui-mark-running { color: #58a6ff; }
 .tui-mark-review { color: #58a6ff; }
+/* Child checks sit under the page whose link produced them. */
+.tui-run-block--child { margin-left: 18px; }
 .tui-run-block--fail { border-left: 3px solid #f85149; }
 .tui-run-block--warn { border-left: 3px solid #e3b341; }
 .tui-run-block--ok { border-left: 3px solid #2ea043; }

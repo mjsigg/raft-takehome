@@ -5,11 +5,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mjsigg/raft-takehome/backend/config"
 )
 
 func TestSourceIntakeLocalOnlyAndDatabaseOptional(t *testing.T) {
 	mux := http.NewServeMux()
-	registerSourceIntake(mux, nil, nil, nil, 0, SourceIntakeSettings{Timezone: "UTC"})
+	registerSourceIntake(mux, nil, nil, nil, 0, SourceIntakeSettings{Timezone: "UTC", Access: config.AccessLocal})
 	for _, tc := range []struct {
 		name, method, host, peer, origin string
 		wantStatus                       int
@@ -33,5 +35,29 @@ func TestSourceIntakeLocalOnlyAndDatabaseOptional(t *testing.T) {
 				t.Fatalf("unexpected response: %d %s", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestAccessModes(t *testing.T) {
+	const local, docker = "127.0.0.1:5000", "172.18.0.1:5000"
+	for _, tc := range []struct {
+		access             config.Access
+		method, host, peer string
+		want               bool
+	}{
+		{config.AccessLocal, "POST", "localhost:8080", local, true},
+		{config.AccessLocal, "POST", "localhost:8080", docker, false},
+		{config.AccessLocalContainer, "POST", "localhost:8080", docker, true},
+		{config.AccessLocalContainer, "POST", "evil.example", docker, false},
+		{config.AccessReadOnly, "GET", "app.example", docker, true},
+		{config.AccessReadOnly, "POST", "app.example", docker, false},
+		{config.AccessReadOnly, "POST", "localhost:8080", local, false},
+		{"", "POST", "localhost:8080", docker, false},
+	} {
+		r := httptest.NewRequest(tc.method, "http://"+tc.host+"/api/source-documents", nil)
+		r.RemoteAddr = tc.peer
+		if got := requestAllowed(tc.access, r); got != tc.want {
+			t.Errorf("%q %s %s from %s = %t, want %t", tc.access, tc.method, tc.host, tc.peer, got, tc.want)
+		}
 	}
 }

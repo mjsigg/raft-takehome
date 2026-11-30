@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ type Config struct {
 	Server   ServerConfig   `yaml:"server" json:"server"`
 	Database DatabaseConfig `yaml:"database" json:"database"`
 	AI       AIConfig       `yaml:"ai" json:"ai"`
+	Ingest   IngestConfig   `yaml:"ingest" json:"ingest"`
 	App      AppConfig      `yaml:"app" json:"app"`
 	Secrets  Secrets        `yaml:"-" json:"-"`
 }
@@ -37,12 +39,36 @@ func ParseLogLevel(raw string) (LogLevel, error) {
 	}
 }
 
+// Access controls who may change data or spend AI budget.
+type Access string
+
+const (
+	AccessLocal          Access = "local"           // loopback peers only
+	AccessLocalContainer Access = "local_container" // localhost URL; the host publishes the port on loopback
+	AccessReadOnly       Access = "read_only"       // nobody; for public hosting without authentication
+)
+
+func ParseAccess(raw string) (Access, error) {
+	switch a := Access(strings.TrimSpace(raw)); a {
+	case AccessLocal, AccessLocalContainer, AccessReadOnly:
+		return a, nil
+	default:
+		return "", fmt.Errorf("invalid server.access %q", raw)
+	}
+}
+
 type ServerConfig struct {
-	Port                int      `yaml:"port" json:"port"`
-	ReadTimeoutSeconds  int      `yaml:"read_timeout_seconds" json:"read_timeout_seconds"`
-	WriteTimeoutSeconds int      `yaml:"write_timeout_seconds" json:"write_timeout_seconds"`
-	StaticDir           string   `yaml:"static_dir" json:"static_dir"`
-	LogLevel            LogLevel `yaml:"log_level" json:"log_level"`
+	Access                   Access   `yaml:"access" json:"access"`
+	Port                     int      `yaml:"port" json:"port"`
+	ReadTimeoutSeconds       int      `yaml:"read_timeout_seconds" json:"read_timeout_seconds"`
+	WriteTimeoutSeconds      int      `yaml:"write_timeout_seconds" json:"write_timeout_seconds"`
+	ShutdownTimeoutSeconds   int      `yaml:"shutdown_timeout_seconds" json:"shutdown_timeout_seconds"`
+	SubmitReadTimeoutSeconds int      `yaml:"submit_read_timeout_seconds" json:"submit_read_timeout_seconds"`
+	ListTimeoutSeconds       int      `yaml:"list_timeout_seconds" json:"list_timeout_seconds"`
+	StreamKeepaliveSeconds   int      `yaml:"stream_keepalive_seconds" json:"stream_keepalive_seconds"`
+	MaxRequestBytes          int64    `yaml:"max_request_bytes" json:"max_request_bytes"`
+	StaticDir                string   `yaml:"static_dir" json:"static_dir"`
+	LogLevel                 LogLevel `yaml:"log_level" json:"log_level"`
 }
 
 type DatabaseConfig struct {
@@ -60,16 +86,54 @@ type AIConfig struct {
 	TimeoutSeconds           int      `yaml:"timeout_seconds" json:"timeout_seconds"`
 	ExtractionTimeoutSeconds int      `yaml:"extraction_timeout_seconds" json:"extraction_timeout_seconds"`
 	MaxInputBytes            int      `yaml:"max_input_bytes" json:"max_input_bytes"`
+	MaxResponseBytes         int64    `yaml:"max_response_bytes" json:"max_response_bytes"`
 	MaxOutputTokens          int      `yaml:"max_output_tokens" json:"max_output_tokens"`
 	ThinkingBudgetTokens     int      `yaml:"thinking_budget_tokens" json:"thinking_budget_tokens"`
 	DefaultConfidenceGate    float64  `yaml:"default_confidence_gate" json:"default_confidence_gate"`
 }
 
+type IngestConfig struct {
+	RunTimeoutSeconds      int `yaml:"run_timeout_seconds" json:"run_timeout_seconds"`
+	ChildRunTimeoutSeconds int `yaml:"child_run_timeout_seconds" json:"child_run_timeout_seconds"`
+	SaveTimeoutSeconds     int `yaml:"save_timeout_seconds" json:"save_timeout_seconds"`
+	WriteGraceSeconds      int `yaml:"write_grace_seconds" json:"write_grace_seconds"`
+	HeartbeatSeconds       int `yaml:"heartbeat_seconds" json:"heartbeat_seconds"`
+	StreamSilenceSeconds   int `yaml:"stream_silence_seconds" json:"stream_silence_seconds"`
+	MaxConcurrentRuns      int `yaml:"max_concurrent_runs" json:"max_concurrent_runs"`
+	ChildLinksPerRun       int `yaml:"child_links_per_run" json:"child_links_per_run"`
+	RecentDocuments        int `yaml:"recent_documents" json:"recent_documents"`
+	ChunkMaxChars          int `yaml:"chunk_max_chars" json:"chunk_max_chars"`
+	ChunkConcurrency       int `yaml:"chunk_concurrency" json:"chunk_concurrency"`
+	MaxChunks              int `yaml:"max_chunks" json:"max_chunks"`
+
+	Fetch    FetchConfig    `yaml:"fetch" json:"fetch"`
+	Overpass OverpassConfig `yaml:"overpass" json:"overpass"`
+}
+
+// FetchConfig bounds outbound public page fetches.
+type FetchConfig struct {
+	TimeoutSeconds               int   `yaml:"timeout_seconds" json:"timeout_seconds"`
+	DialTimeoutSeconds           int   `yaml:"dial_timeout_seconds" json:"dial_timeout_seconds"`
+	TLSHandshakeTimeoutSeconds   int   `yaml:"tls_handshake_timeout_seconds" json:"tls_handshake_timeout_seconds"`
+	ResponseHeaderTimeoutSeconds int   `yaml:"response_header_timeout_seconds" json:"response_header_timeout_seconds"`
+	MaxRedirects                 int   `yaml:"max_redirects" json:"max_redirects"`
+	MaxHeaderBytes               int64 `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxPageBytes                 int64 `yaml:"max_page_bytes" json:"max_page_bytes"`
+	MaxCaptionBytes              int64 `yaml:"max_caption_bytes" json:"max_caption_bytes"`
+}
+
+// OverpassConfig lists OpenStreetMap endpoints in fallback order and bounds each attempt.
+type OverpassConfig struct {
+	BaseURLs         []string `yaml:"base_urls" json:"base_urls"`
+	TimeoutSeconds   int      `yaml:"timeout_seconds" json:"timeout_seconds"`
+	MaxResponseBytes int64    `yaml:"max_response_bytes" json:"max_response_bytes"`
+}
+
 type AppConfig struct {
-	CurrentYear              int    `yaml:"current_year" json:"current_year"`
-	Timezone                 string `yaml:"timezone" json:"timezone"`
-	SeedOnStartup            bool   `yaml:"seed_on_startup" json:"seed_on_startup"`
-	SimulatorIntervalSeconds int    `yaml:"simulator_interval_seconds" json:"simulator_interval_seconds"`
+	CurrentYear   int    `yaml:"current_year" json:"current_year"`
+	Timezone      string `yaml:"timezone" json:"timezone"`
+	SeedOnStartup bool   `yaml:"seed_on_startup" json:"seed_on_startup"`
+	SeedPath      string `yaml:"seed_path" json:"seed_path"`
 }
 
 // Secrets holds sensitive runtime credentials loaded exclusively from environment variables.
@@ -80,9 +144,9 @@ type Secrets struct {
 	AnthropicAPIKey string `json:"-"`
 }
 
-// Load parses config/app.yaml and overlays environment variables as a fail-fast
+// Load parses config/app.yaml, applies an optional overlay file, and reads secrets from the environment as a fail-fast
 // startup preflight check (parse, don't validate downstream).
-func Load(path string) (Config, error) {
+func Load(path, overlayPath string) (Config, error) {
 	if strings.TrimSpace(path) == "" {
 		return Config{}, fmt.Errorf("config.Load: config path is required")
 	}
@@ -95,6 +159,16 @@ func Load(path string) (Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("config.Load: parse %q: %w", path, err)
+	}
+
+	if overlayPath = strings.TrimSpace(overlayPath); overlayPath != "" {
+		overlay, err := os.ReadFile(overlayPath)
+		if err != nil {
+			return Config{}, fmt.Errorf("config.Load: read overlay %q: %w", overlayPath, err)
+		}
+		if err := yaml.Unmarshal(overlay, &cfg); err != nil {
+			return Config{}, fmt.Errorf("config.Load: parse overlay %q: %w", overlayPath, err)
+		}
 	}
 
 	if portEnv := strings.TrimSpace(os.Getenv("PORT")); portEnv != "" {
@@ -112,6 +186,22 @@ func Load(path string) (Config, error) {
 	if cfg.Server.ReadTimeoutSeconds < 1 || cfg.Server.WriteTimeoutSeconds < 1 {
 		return Config{}, fmt.Errorf("config.Load: server timeouts must be >= 1s")
 	}
+	for name, value := range map[string]int64{
+		"shutdown_timeout_seconds":    int64(cfg.Server.ShutdownTimeoutSeconds),
+		"submit_read_timeout_seconds": int64(cfg.Server.SubmitReadTimeoutSeconds),
+		"list_timeout_seconds":        int64(cfg.Server.ListTimeoutSeconds),
+		"stream_keepalive_seconds":    int64(cfg.Server.StreamKeepaliveSeconds),
+		"max_request_bytes":           cfg.Server.MaxRequestBytes,
+	} {
+		if value < 1 {
+			return Config{}, fmt.Errorf("config.Load: server.%s must be >= 1, got %d", name, value)
+		}
+	}
+	access, err := ParseAccess(string(cfg.Server.Access))
+	if err != nil {
+		return Config{}, fmt.Errorf("config.Load: %w", err)
+	}
+	cfg.Server.Access = access
 	logLevel, err := ParseLogLevel(string(cfg.Server.LogLevel))
 	if err != nil {
 		return Config{}, fmt.Errorf("config.Load: %w", err)
@@ -124,17 +214,14 @@ func Load(path string) (Config, error) {
 	}
 
 	// AI preflight checks.
-	if anthropicURLEnv := strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")); anthropicURLEnv != "" {
-		cfg.AI.AnthropicBaseURL = anthropicURLEnv
-	}
-	if extractionModelEnv := strings.TrimSpace(os.Getenv("ANTHROPIC_EXTRACTION_MODEL")); extractionModelEnv != "" {
-		cfg.AI.ExtractionModel = extractionModelEnv
-	}
 	if cfg.AI.TimeoutSeconds < 1 || cfg.AI.ExtractionTimeoutSeconds < 1 {
 		return Config{}, fmt.Errorf("config.Load: ai timeouts must be >= 1s")
 	}
 	if cfg.AI.MaxInputBytes < 1024 {
 		return Config{}, fmt.Errorf("config.Load: ai.max_input_bytes must be >= 1024, got %d", cfg.AI.MaxInputBytes)
+	}
+	if cfg.AI.MaxResponseBytes < 1024 {
+		return Config{}, fmt.Errorf("config.Load: ai.max_response_bytes must be >= 1024, got %d", cfg.AI.MaxResponseBytes)
 	}
 	if cfg.AI.MaxOutputTokens < 128 {
 		return Config{}, fmt.Errorf("config.Load: ai.max_output_tokens must be >= 128, got %d", cfg.AI.MaxOutputTokens)
@@ -149,6 +236,70 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("config.Load: ai.default_confidence_gate must be between 0 and 1, got %f", cfg.AI.DefaultConfidenceGate)
 	}
 
+	// Ingest preflight checks.
+	for name, value := range map[string]int{
+		"run_timeout_seconds":       cfg.Ingest.RunTimeoutSeconds,
+		"child_run_timeout_seconds": cfg.Ingest.ChildRunTimeoutSeconds,
+		"save_timeout_seconds":      cfg.Ingest.SaveTimeoutSeconds,
+		"write_grace_seconds":       cfg.Ingest.WriteGraceSeconds,
+		"heartbeat_seconds":         cfg.Ingest.HeartbeatSeconds,
+		"stream_silence_seconds":    cfg.Ingest.StreamSilenceSeconds,
+		"max_concurrent_runs":       cfg.Ingest.MaxConcurrentRuns,
+		"child_links_per_run":       cfg.Ingest.ChildLinksPerRun,
+		"recent_documents":          cfg.Ingest.RecentDocuments,
+		"chunk_concurrency":         cfg.Ingest.ChunkConcurrency,
+		"max_chunks":                cfg.Ingest.MaxChunks,
+	} {
+		if value < 1 {
+			return Config{}, fmt.Errorf("config.Load: ingest.%s must be >= 1, got %d", name, value)
+		}
+	}
+	if cfg.Ingest.ChunkMaxChars < 256 {
+		return Config{}, fmt.Errorf("config.Load: ingest.chunk_max_chars must be >= 256, got %d", cfg.Ingest.ChunkMaxChars)
+	}
+	if cfg.Ingest.ChildRunTimeoutSeconds >= cfg.Ingest.RunTimeoutSeconds {
+		return Config{}, fmt.Errorf("config.Load: ingest.child_run_timeout_seconds (%d) must be below ingest.run_timeout_seconds (%d)", cfg.Ingest.ChildRunTimeoutSeconds, cfg.Ingest.RunTimeoutSeconds)
+	}
+	if cfg.Ingest.ChildRunTimeoutSeconds < cfg.AI.ExtractionTimeoutSeconds {
+		return Config{}, fmt.Errorf("config.Load: ingest.child_run_timeout_seconds (%d) must cover ai.extraction_timeout_seconds (%d)", cfg.Ingest.ChildRunTimeoutSeconds, cfg.AI.ExtractionTimeoutSeconds)
+	}
+	if cfg.Ingest.StreamSilenceSeconds < 2*cfg.Ingest.HeartbeatSeconds {
+		return Config{}, fmt.Errorf("config.Load: ingest.stream_silence_seconds (%d) must be at least twice ingest.heartbeat_seconds (%d)", cfg.Ingest.StreamSilenceSeconds, cfg.Ingest.HeartbeatSeconds)
+	}
+
+	fetch := cfg.Ingest.Fetch
+	for name, value := range map[string]int64{
+		"fetch.timeout_seconds":                 int64(fetch.TimeoutSeconds),
+		"fetch.dial_timeout_seconds":            int64(fetch.DialTimeoutSeconds),
+		"fetch.tls_handshake_timeout_seconds":   int64(fetch.TLSHandshakeTimeoutSeconds),
+		"fetch.response_header_timeout_seconds": int64(fetch.ResponseHeaderTimeoutSeconds),
+		"fetch.max_header_bytes":                fetch.MaxHeaderBytes,
+		"fetch.max_page_bytes":                  fetch.MaxPageBytes,
+		"fetch.max_caption_bytes":               fetch.MaxCaptionBytes,
+		"overpass.timeout_seconds":              int64(cfg.Ingest.Overpass.TimeoutSeconds),
+		"overpass.max_response_bytes":           cfg.Ingest.Overpass.MaxResponseBytes,
+	} {
+		if value < 1 {
+			return Config{}, fmt.Errorf("config.Load: ingest.%s must be >= 1, got %d", name, value)
+		}
+	}
+	if fetch.MaxRedirects < 0 {
+		return Config{}, fmt.Errorf("config.Load: ingest.fetch.max_redirects must be >= 0, got %d", fetch.MaxRedirects)
+	}
+	for _, phase := range []int{fetch.DialTimeoutSeconds, fetch.TLSHandshakeTimeoutSeconds, fetch.ResponseHeaderTimeoutSeconds} {
+		if phase > fetch.TimeoutSeconds {
+			return Config{}, fmt.Errorf("config.Load: ingest.fetch phase timeouts must not exceed ingest.fetch.timeout_seconds (%d)", fetch.TimeoutSeconds)
+		}
+	}
+	if len(cfg.Ingest.Overpass.BaseURLs) == 0 {
+		return Config{}, fmt.Errorf("config.Load: ingest.overpass.base_urls must list at least one endpoint")
+	}
+	for _, raw := range cfg.Ingest.Overpass.BaseURLs {
+		if u, err := url.ParseRequestURI(raw); err != nil || u.Host == "" || u.Scheme != "https" {
+			return Config{}, fmt.Errorf("config.Load: ingest.overpass.base_urls has an invalid HTTPS URL %q", raw)
+		}
+	}
+
 	// App preflight checks.
 	if cfg.App.CurrentYear < 2020 || cfg.App.CurrentYear > 2100 {
 		return Config{}, fmt.Errorf("config.Load: invalid app.current_year %d", cfg.App.CurrentYear)
@@ -160,8 +311,8 @@ func Load(path string) (Config, error) {
 	if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
 		return Config{}, fmt.Errorf("config.Load: invalid app.timezone %q: %w", cfg.App.Timezone, err)
 	}
-	if cfg.App.SimulatorIntervalSeconds < 1 {
-		return Config{}, fmt.Errorf("config.Load: app.simulator_interval_seconds must be >= 1")
+	if cfg.App.SeedOnStartup && strings.TrimSpace(cfg.App.SeedPath) == "" {
+		return Config{}, fmt.Errorf("config.Load: app.seed_path is required when app.seed_on_startup is true")
 	}
 
 	// Secrets preflight checks.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,16 +17,26 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mjsigg/raft-takehome/backend/ai"
+	"github.com/mjsigg/raft-takehome/backend/config"
 	"github.com/mjsigg/raft-takehome/backend/deals"
 	"github.com/mjsigg/raft-takehome/backend/ingest"
 )
 
 type SourceIntakeSettings struct {
-	GateProvider    ai.Provider      `json:"gate_provider"`
-	DefaultModel    string           `json:"default_model"`
-	AvailableModels []string         `json:"available_models"`
-	Timezone        string           `json:"timezone"`
-	BaseClaude      *ai.ClaudeClient `json:"-"`
+	GateProvider    ai.Provider `json:"gate_provider"`
+	DefaultModel    string      `json:"default_model"`
+	AvailableModels []string    `json:"available_models"`
+	Timezone        string      `json:"timezone"`
+	// The browser follows the server configuration for streams and child links.
+	StreamSilenceSeconds int                 `json:"stream_silence_seconds"`
+	ChildLinksPerRun     int                 `json:"child_links_per_run"`
+	Limits               ingest.SourceLimits `json:"-"`
+	Access               config.Access       `json:"-"`
+	ListTimeout          time.Duration       `json:"-"`
+	SubmitReadTimeout    time.Duration       `json:"-"`
+	DiscoverTimeout      time.Duration       `json:"-"`
+	MaxRequestBytes      int64               `json:"-"`
+	BaseClaude           *ai.ClaudeClient    `json:"-"`
 }
 
 type SourceDocumentsResponse struct {
@@ -42,6 +53,8 @@ type SubmitSourceRequest struct {
 	Depth         int    `json:"depth,omitempty"`
 	Model         string `json:"model,omitempty"`
 	BypassGate    bool   `json:"bypass_gate,omitempty"`
+	ParentID      string `json:"parent_id,omitempty"`
+	FollowLinks   bool   `json:"follow_links,omitempty"`
 }
 
 type DiscoverSourcesRequest struct {
@@ -71,25 +84,25 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 	for _, m := range settings.AvailableModels {
 		allowedModels[m] = true
 	}
-	inFlight := make(chan struct{}, 2)
+	inFlight := make(chan struct{}, settings.Limits.MaxConcurrent)
 
 	mux.HandleFunc(string(RouteListSourceDocuments), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !localSourceRequest(r) {
+		if !requestAllowed(settings.Access, r) {
 			writeError(w, http.StatusForbidden, "Source intake is available on the local map only.")
 			return
 		}
 		response := SourceDocumentsResponse{
-			Enabled:   pool != nil,
+			Enabled:   pool != nil && settings.Access != config.AccessReadOnly,
 			Timezone:  settings.Timezone,
 			Settings:  settings,
 			Prompts:   ingest.PipelinePrompts(),
 			Documents: make([]ingest.SourceDocument, 0),
 		}
 		if pool != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), settings.ListTimeout)
 			defer cancel()
-			docs, err := ingest.ListSourceDocuments(ctx, pool)
+			docs, err := ingest.ListSourceDocuments(ctx, pool, settings.Limits.RecentDocuments)
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "Could not load source documents.")
 				return
@@ -101,7 +114,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 	})
 	mux.HandleFunc(string(RouteSubmitSourceDocument), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !localSourceRequest(r) {
+		if !requestAllowed(settings.Access, r) {
 			writeError(w, http.StatusForbidden, "Source intake requires a same-origin request to the local map.")
 			return
 		}
@@ -114,8 +127,8 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			writeError(w, http.StatusUnsupportedMediaType, "Submit the source as JSON.")
 			return
 		}
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(4 * time.Second))
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(settings.SubmitReadTimeout))
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
 		var input SubmitSourceRequest
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -146,6 +159,14 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			FocusMerchant: strings.TrimSpace(input.FocusMerchant),
 			Depth:         input.Depth,
 			BypassGate:    input.BypassGate,
+			ParentID:      strings.TrimSpace(input.ParentID),
+
+			FollowLinksOnly: input.FollowLinks,
+			Limits:          settings.Limits,
+		}
+		if opts.FollowLinksOnly && opts.Depth != 0 {
+			writeError(w, http.StatusBadRequest, "only a top-level page's links can be followed")
+			return
 		}
 		select {
 		case inFlight <- struct{}{}:
@@ -155,7 +176,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			return
 		}
 		// Public fetch, System 1 gate, optional System 2 extraction, and depth-1 hops use bounded budgets.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(120 * time.Second))
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.Limits.RunTimeout + settings.Limits.WriteGrace))
 
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -179,14 +200,44 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 					flusher.Flush()
 				}
 			}
+			// Long normalize calls are silent, so heartbeats let the browser tell slow from dead.
+			stopHeartbeat := make(chan struct{})
+			var heartbeat sync.WaitGroup
+			heartbeat.Add(1)
+			go func() {
+				defer heartbeat.Done()
+				ticker := time.NewTicker(settings.Limits.Heartbeat)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-stopHeartbeat:
+						return
+					case <-ticker.C:
+						writeMu.Lock()
+						fmt.Fprint(w, ": heartbeat\n\n")
+						if flusher != nil {
+							flusher.Flush()
+						}
+						writeMu.Unlock()
+					}
+				}
+			}()
+			defer heartbeat.Wait()
+			defer close(stopHeartbeat)
 			if _, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, sendEvent); err != nil {
-				sendEvent(ingest.StageEvent{Stage: "error", State: "fail", Summary: "Could not save the source check."})
+				slog.Error("source check failed", "url", target.String(), "error", err)
+				sendEvent(ingest.StageEvent{Stage: ingest.StageError, State: ingest.StageFail, Summary: "Could not save the source check."})
 			}
 			return
 		}
 
 		document, err := ingest.CheckPublicSourceStream(r.Context(), pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, nil)
+		if errors.Is(err, deals.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if err != nil {
+			slog.Error("source check failed", "url", target.String(), "error", err)
 			writeError(w, http.StatusServiceUnavailable, "Could not save the source check.")
 			return
 		}
@@ -197,7 +248,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 
 	mux.HandleFunc(string(RoutePromoteSourceCandidate), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !localSourceRequest(r) {
+		if !requestAllowed(settings.Access, r) {
 			writeError(w, http.StatusForbidden, "Source promotion requires a same-origin request to the local map.")
 			return
 		}
@@ -223,7 +274,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 
 	mux.HandleFunc(string(RouteDiscoverSources), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !localSourceRequest(r) {
+		if !requestAllowed(settings.Access, r) {
 			writeError(w, http.StatusForbidden, "Source discovery requires a same-origin local request.")
 			return
 		}
@@ -247,7 +298,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			return
 		}
 
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second))
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.DiscoverTimeout + settings.Limits.WriteGrace))
 		var (
 			found ai.DiscoveredSources
 			err   error
@@ -334,7 +385,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 	}
 
 	mux.HandleFunc(string(RouteScanAreaBusinesses), func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
 		var req ScanAreaRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -349,8 +400,8 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		if cat == "" {
 			cat = "all"
 		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second))
-		leads, err := ingest.ScanOverpassArea(r.Context(), coords, req.RadiusMeters, cat, req.Limit)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.Limits.Overpass.TotalTimeout() + settings.Limits.WriteGrace))
+		leads, err := ingest.ScanOverpassArea(r.Context(), coords, req.RadiusMeters, cat, req.Limit, settings.Limits.Overpass)
 		if err != nil {
 			slog.Warn("scan-area overpass failed", "lat", coords.Lat, "lon", coords.Lon, "category", cat, "error", err)
 			writeError(w, http.StatusBadGateway, err.Error())
@@ -431,11 +482,19 @@ func markCandidatesInDB(ctx context.Context, pool *pgxpool.Pool, docs []ingest.S
 	}
 }
 
-func localSourceRequest(r *http.Request) bool {
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil || !net.ParseIP(peer).IsLoopback() {
-		return false
+// requestAllowed applies the configured access mode. Reads stay open in read_only mode;
+// anything that writes data or spends AI budget must pass.
+func requestAllowed(access config.Access, r *http.Request) bool {
+	if access == config.AccessReadOnly {
+		return r.Method == http.MethodGet || r.Method == http.MethodHead
 	}
+	if access != config.AccessLocalContainer {
+		peer, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(peer).IsLoopback() {
+			return false
+		}
+	}
+	// The host check also defeats DNS rebinding from a malicious page.
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name

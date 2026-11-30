@@ -147,12 +147,13 @@ func NewService(cfg config.Config) (Service, error) {
 	timeout := time.Duration(cfg.AI.TimeoutSeconds) * time.Second
 	if cfg.Secrets.TypesafeAPIKey != "" {
 		jev, err := NewJevClient(JevConfig{
-			BaseURL:        cfg.AI.TypesafeBaseURL,
-			APIKey:         cfg.Secrets.TypesafeAPIKey,
-			Model:          cfg.AI.JevModel,
-			Timeout:        timeout,
-			MaxInputBytes:  maxInputBytes,
-			ConfidenceGate: cfg.AI.DefaultConfidenceGate,
+			BaseURL:          cfg.AI.TypesafeBaseURL,
+			APIKey:           cfg.Secrets.TypesafeAPIKey,
+			Model:            cfg.AI.JevModel,
+			Timeout:          timeout,
+			MaxInputBytes:    maxInputBytes,
+			MaxResponseBytes: cfg.AI.MaxResponseBytes,
+			ConfidenceGate:   cfg.AI.DefaultConfidenceGate,
 		})
 		if err != nil {
 			return Service{}, err
@@ -167,6 +168,7 @@ func NewService(cfg config.Config) (Service, error) {
 			APIKey:               cfg.Secrets.AnthropicAPIKey,
 			Model:                cfg.AI.ClaudeModel,
 			Timeout:              timeout,
+			MaxResponseBytes:     cfg.AI.MaxResponseBytes,
 			MaxOutputTokens:      cfg.AI.MaxOutputTokens,
 			ThinkingBudgetTokens: cfg.AI.ThinkingBudgetTokens,
 		})
@@ -189,6 +191,7 @@ func NewService(cfg config.Config) (Service, error) {
 			APIKey:               cfg.Secrets.AnthropicAPIKey,
 			Model:                extractionModel,
 			Timeout:              extractionTimeout,
+			MaxResponseBytes:     cfg.AI.MaxResponseBytes,
 			MaxOutputTokens:      cfg.AI.MaxOutputTokens,
 			ThinkingBudgetTokens: cfg.AI.ThinkingBudgetTokens,
 		})

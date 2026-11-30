@@ -11,6 +11,7 @@ Thumbs.db
 
 # Go build & test artifacts
 backend/bin/
+logs/
 *.exe
 *.test
 *.out

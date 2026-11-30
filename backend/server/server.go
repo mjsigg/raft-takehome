@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mjsigg/raft-takehome/backend/ai"
@@ -264,11 +265,19 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		extractor = aiSvc.Extractor
 	}
 	intakeSettings := SourceIntakeSettings{
-		GateProvider:    aiSvc.GraderProvider,
-		DefaultModel:    cfg.AI.ExtractionModel,
-		AvailableModels: cfg.AI.AvailableModels,
-		Timezone:        cfg.App.Timezone,
-		BaseClaude:      aiSvc.Extractor,
+		StreamSilenceSeconds: cfg.Ingest.StreamSilenceSeconds,
+		ChildLinksPerRun:     cfg.Ingest.ChildLinksPerRun,
+		Limits:               ingest.SourceLimitsFromConfig(cfg.Ingest),
+		Access:               cfg.Server.Access,
+		ListTimeout:          time.Duration(cfg.Server.ListTimeoutSeconds) * time.Second,
+		SubmitReadTimeout:    time.Duration(cfg.Server.SubmitReadTimeoutSeconds) * time.Second,
+		DiscoverTimeout:      time.Duration(cfg.AI.ExtractionTimeoutSeconds) * time.Second,
+		MaxRequestBytes:      cfg.Server.MaxRequestBytes,
+		GateProvider:         aiSvc.GraderProvider,
+		DefaultModel:         cfg.AI.ExtractionModel,
+		AvailableModels:      cfg.AI.AvailableModels,
+		Timezone:             cfg.App.Timezone,
+		BaseClaude:           aiSvc.Extractor,
 	}
 	registerSourceIntake(mux, pool, aiSvc.SourceGate, extractor, aiSvc.MaxInputBytes, intakeSettings)
 
@@ -287,7 +296,17 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		}
 	}
 
-	return mux
+	// Every mutating route, including AI ones, follows the configured access mode and body limit.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if !requestAllowed(cfg.Server.Access, r) {
+				writeError(w, http.StatusForbidden, "Changes are not available here.")
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, cfg.Server.MaxRequestBytes)
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func writeDomainError(w http.ResponseWriter, err error) {

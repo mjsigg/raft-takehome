@@ -59,9 +59,9 @@ type ListingStatus = keyof typeof STATUS_LABELS;
 
 type Metro = {
   id: string;
-  display_name: string;
+  name: string;
   state: string;
-  center: { lat: number; lon: number };
+  coords: { lat: number; lon: number };
 };
 
 type NavigatorDeal = {
@@ -569,7 +569,7 @@ function App() {
     if (!map) return;
     const metro = metros.find(m => m.id === selectedMetro);
     if (metro) {
-      map.setView([metro.center.lat, metro.center.lon], 11);
+      map.setView([metro.coords.lat, metro.coords.lon], 11);
     }
   }, [selectedMetro, metros]);
 
@@ -910,7 +910,7 @@ function App() {
             continue;
           }
           const doc: { outcome?: string; candidates?: unknown[]; gate_kind?: string; gate_confidence?: number } = await res.json();
-          const hasDeals = doc.outcome === 'candidates' && Array.isArray(doc.candidates) && doc.candidates.length > 0;
+          const hasDeals = doc.outcome === 'candidates_produced' && Array.isArray(doc.candidates) && doc.candidates.length > 0;
           if (hasDeals) dealsFound++;
           const note = hasDeals
             ? `${doc.candidates!.length} deal candidate${doc.candidates!.length === 1 ? '' : 's'} extracted`
@@ -1066,7 +1066,7 @@ function App() {
                     }}
                   >
                     <option value="">All metros</option>
-                    {metros.map(m => <option key={m.id} value={m.id}>{m.display_name}</option>)}
+                    {metros.map(m => <option key={m.id} value={m.id}>{m.name}, {m.state}</option>)}
                   </select>
                 </label>
                 <label className="category-filter">

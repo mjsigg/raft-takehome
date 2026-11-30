@@ -1,10 +1,20 @@
-# Non-secret runtime configuration (Helm values.yaml / K8s ConfigMap equivalent).
-# Secrets (DATABASE_URL, TYPESAFE_API_KEY, ANTHROPIC_API_KEY) live in .env / K8s Secret.
+# All non-secret settings. Per-environment overlays (compose.yaml, gcp.yaml) list only differences.
+# Secrets (DATABASE_URL, TYPESAFE_API_KEY, ANTHROPIC_API_KEY) live in Bitwarden Secrets Manager
+# and are injected as environment variables at runtime.
 
 server:
+  # Overridden by PORT, which Cloud Run sets.
   port: 8080
+  # Who may change data: local | local_container | read_only
+  access: local
   read_timeout_seconds: 10
   write_timeout_seconds: 30
+  shutdown_timeout_seconds: 10
+  # Reading a submitted source URL, and loading the source list.
+  submit_read_timeout_seconds: 4
+  list_timeout_seconds: 3
+  stream_keepalive_seconds: 20
+  max_request_bytes: 8192
   static_dir: ../frontend/dist
   log_level: info
 
@@ -25,12 +35,48 @@ ai:
   timeout_seconds: 15
   extraction_timeout_seconds: 60
   max_input_bytes: 98304
+  max_response_bytes: 262144
   max_output_tokens: 8192
   thinking_budget_tokens: 0
   default_confidence_gate: 0.75
+
+ingest:
+  # A submission and its child runs; a child run; saving a finished run.
+  run_timeout_seconds: 180
+  child_run_timeout_seconds: 90
+  save_timeout_seconds: 3
+  # Extra response time beyond run_timeout_seconds so the last events can be written.
+  write_grace_seconds: 15
+  # Browsers treat stream_silence_seconds without a heartbeat as a dead connection.
+  heartbeat_seconds: 15
+  stream_silence_seconds: 75
+  max_concurrent_runs: 2
+  child_links_per_run: 3
+  recent_documents: 10
+  chunk_max_chars: 2600
+  chunk_concurrency: 6
+  max_chunks: 24
+  # Outbound page fetches. The public-address and port policy stays in code.
+  fetch:
+    timeout_seconds: 10
+    dial_timeout_seconds: 3
+    tls_handshake_timeout_seconds: 4
+    response_header_timeout_seconds: 7
+    max_redirects: 3
+    max_header_bytes: 65536
+    max_page_bytes: 2097152
+    max_caption_bytes: 524288
+  # Endpoints are tried in order; each attempt gets timeout_seconds.
+  overpass:
+    base_urls:
+      - https://overpass-api.de/api/interpreter
+      - https://overpass.kumi.systems/api/interpreter
+      - https://maps.mail.ru/osm/tools/overpass/api/interpreter
+    timeout_seconds: 15
+    max_response_bytes: 4194304
 
 app:
   current_year: 2026
   timezone: UTC
   seed_on_startup: false
-  simulator_interval_seconds: 15
+  seed_path: ../data/seed_deals.json

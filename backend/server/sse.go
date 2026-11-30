@@ -25,13 +25,15 @@ type SSEEvent struct {
 
 // Broker manages active SSE client channels safely across goroutines.
 type Broker struct {
-	mu      sync.RWMutex
-	clients map[chan SSEEvent]struct{}
+	mu        sync.RWMutex
+	clients   map[chan SSEEvent]struct{}
+	keepalive time.Duration
 }
 
-func NewBroker() *Broker {
+func NewBroker(keepalive time.Duration) *Broker {
 	return &Broker{
-		clients: make(map[chan SSEEvent]struct{}),
+		keepalive: keepalive,
+		clients:   make(map[chan SSEEvent]struct{}),
 	}
 }
 
@@ -59,6 +61,8 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The stream is open-ended, so the server-wide write timeout must not cut it off.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -78,7 +82,7 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "event: %s\ndata: {\"status\":\"connected\"}\n\n", EventConnected)
 	flusher.Flush()
 
-	keepAlive := time.NewTicker(20 * time.Second)
+	keepAlive := time.NewTicker(b.keepalive)
 	defer keepAlive.Stop()
 
 	for {

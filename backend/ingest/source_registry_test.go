@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mjsigg/raft-takehome/backend/config"
 	"github.com/mjsigg/raft-takehome/backend/db"
 )
 
@@ -17,7 +18,7 @@ func TestSourceDocumentRegistry(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pool, err := db.Connect(ctx, databaseURL)
+	pool, err := db.Connect(ctx, databaseURL, config.DatabaseConfig{MaxConns: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func TestSourceDocumentRegistry(t *testing.T) {
 	page := "Example Café offers veterans a complimentary coffee on November 11, 2026 at participating cafés. Proof of service is required."
 	candidates, _, err := extractSourceCandidates(ctx, sourceFixtureExtractor(func(context.Context, string, string, json.RawMessage) (json.RawMessage, error) {
 		return model, nil
-	}), page, doc, SourceOptions{}, nil)
+	}), page, doc, SourceOptions{Limits: testLimits}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestSourceDocumentRegistry(t *testing.T) {
 		len(second.Candidates) != 1 || !second.LastCheckedAt.After(first.LastCheckedAt) {
 		t.Fatalf("retry discarded source identity, timestamps, or evidence: %+v, %v", second, err)
 	}
-	docs, err := ListSourceDocuments(ctx, pool)
+	docs, err := ListSourceDocuments(ctx, pool, testLimits.RecentDocuments)
 	if err != nil || len(docs) != 1 || docs[0].ID != first.ID {
 		t.Fatalf("expected one document: %+v, %v", docs, err)
 	}

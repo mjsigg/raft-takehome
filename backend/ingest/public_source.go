@@ -11,12 +11,9 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"time"
 
 	"golang.org/x/net/idna"
 )
-
-const publicSourceBodyLimit = 2 << 20
 
 type publicSourcePage struct {
 	url  *url.URL
@@ -88,15 +85,15 @@ func publicSourceAddress(addr netip.Addr) bool {
 	return true
 }
 
-func publicSourceClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
+func publicSourceClient(limits FetchLimits) *http.Client {
+	dialer := &net.Dialer{Timeout: limits.DialTimeout}
 	return &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout: limits.Timeout,
 		Transport: &http.Transport{
 			DisableKeepAlives:      true,
-			TLSHandshakeTimeout:    4 * time.Second,
-			ResponseHeaderTimeout:  7 * time.Second,
-			MaxResponseHeaderBytes: 64 << 10,
+			TLSHandshakeTimeout:    limits.TLSHandshakeTimeout,
+			ResponseHeaderTimeout:  limits.ResponseHeaderTimeout,
+			MaxResponseHeaderBytes: limits.MaxHeaderBytes,
 			DialContext: func(ctx context.Context, network, endpoint string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(endpoint)
 				if err != nil || port != "80" && port != "443" {
@@ -125,7 +122,7 @@ func publicSourceClient() *http.Client {
 			},
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 3 {
+			if len(via) > limits.MaxRedirects {
 				return errors.New("too many source redirects")
 			}
 			target, err := ParsePublicSourceURL(req.URL.String())
@@ -147,7 +144,7 @@ func publicSourceHeaders() http.Header {
 	}
 }
 
-func fetchPublicSource(ctx context.Context, client *http.Client, target *url.URL) (publicSourcePage, error) {
+func fetchPublicSource(ctx context.Context, client *http.Client, target *url.URL, maxBytes int64) (publicSourcePage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return publicSourcePage{}, err
@@ -167,14 +164,14 @@ func fetchPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	if kind != "text/html" && kind != "application/xhtml+xml" {
 		return page, nil
 	}
-	if resp.ContentLength > publicSourceBodyLimit {
+	if resp.ContentLength > maxBytes {
 		return page, errors.New("source page exceeds size limit")
 	}
-	page.body, err = io.ReadAll(io.LimitReader(resp.Body, publicSourceBodyLimit+1))
+	page.body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return page, err
 	}
-	if len(page.body) > publicSourceBodyLimit {
+	if int64(len(page.body)) > maxBytes {
 		return page, errors.New("source page exceeds size limit")
 	}
 	page.html = true

@@ -1,0 +1,4 @@
+# Overlay on app.yaml for Docker Compose: requests reach the container from Docker's network,
+# and Compose publishes the port on 127.0.0.1 only.
+server:
+  access: local_container

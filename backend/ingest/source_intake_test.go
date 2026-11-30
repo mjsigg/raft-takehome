@@ -35,7 +35,7 @@ func TestPublicSourceURLAndAddressPolicy(t *testing.T) {
 	if err != nil || dest.String() != "https://example.com/article?edition=1" {
 		t.Fatalf("unexpected normalized URL %v, %v", dest, err)
 	}
-	client := publicSourceClient()
+	client := publicSourceClient(testLimits.Fetch)
 	next, _ := http.NewRequest(http.MethodGet, "https://example.org/article", nil)
 	next.Header.Set("Cookie", "fixture")
 	next.Header.Set("Authorization", "fixture")
@@ -112,7 +112,7 @@ func TestSourcePageChecks(t *testing.T) {
 					return json.RawMessage(tc.response), nil
 				})
 			}
-			doc := checkPublicSource(context.Background(), client, target, nil, extractor, 96<<10, SourceOptions{}, nil)
+			doc := checkPublicSource(context.Background(), client, target, nil, extractor, 96<<10, SourceOptions{Limits: testLimits}, nil)
 			if doc.Outcome != tc.outcome || len(doc.Candidates) != tc.wantCount {
 				t.Fatalf("unexpected document outcome: %+v", doc)
 			}
@@ -152,7 +152,7 @@ func TestSourceGateSkipsExtractorWhenIrrelevant(t *testing.T) {
 		return nil, nil
 	})
 
-	doc := checkPublicSource(context.Background(), client, target, ai.DeterministicEngine{}, extractor, 96<<10, SourceOptions{}, nil)
+	doc := checkPublicSource(context.Background(), client, target, ai.DeterministicEngine{}, extractor, 96<<10, SourceOptions{Limits: testLimits}, nil)
 	if doc.Outcome != SourceIrrelevant {
 		t.Fatalf("outcome = %q, want %q", doc.Outcome, SourceIrrelevant)
 	}

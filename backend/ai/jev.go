@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,23 +23,25 @@ const (
 
 // JevConfig holds the parsed upstream metadata and budgets for JevClient.
 type JevConfig struct {
-	BaseURL        string
-	APIKey         string
-	Model          string
-	Timeout        time.Duration
-	MaxInputBytes  int
-	ConfidenceGate float64
+	BaseURL          string
+	APIKey           string
+	Model            string
+	Timeout          time.Duration
+	MaxInputBytes    int
+	MaxResponseBytes int64
+	ConfidenceGate   float64
 }
 
 // JevClient calls TypeSafe's System One API (jev-latest) for calibrated System 1 judgments.
 // Remote errors are returned explicitly — never silently swallowed.
 type JevClient struct {
-	baseURL        string
-	apiKey         string
-	model          string
-	maxInputBytes  int
-	confidenceGate float64
-	client         *http.Client
+	baseURL          string
+	apiKey           string
+	model            string
+	maxInputBytes    int
+	maxResponseBytes int64
+	confidenceGate   float64
+	client           *http.Client
 }
 
 type jevQuestion struct {
@@ -89,17 +92,22 @@ func NewJevClient(cfg JevConfig) (*JevClient, error) {
 	if maxInput <= 0 {
 		maxInput = DefaultJevMaxInputBytes
 	}
+	maxResponse := cfg.MaxResponseBytes
+	if maxResponse <= 0 {
+		maxResponse = DefaultMaxResponseBytes
+	}
 	gate := cfg.ConfidenceGate
 	if gate <= 0 || gate > 1 {
 		gate = DefaultJevConfidenceGate
 	}
 	return &JevClient{
-		baseURL:        strings.TrimRight(parsed.String(), "/"),
-		apiKey:         apiKey,
-		model:          model,
-		maxInputBytes:  maxInput,
-		confidenceGate: gate,
-		client:         &http.Client{Timeout: timeout},
+		baseURL:          strings.TrimRight(parsed.String(), "/"),
+		apiKey:           apiKey,
+		model:            model,
+		maxInputBytes:    maxInput,
+		maxResponseBytes: maxResponse,
+		confidenceGate:   gate,
+		client:           &http.Client{Timeout: timeout},
 	}, nil
 }
 
@@ -237,7 +245,7 @@ func (j *JevClient) sendSystemOne(ctx context.Context, op string, payload jevSys
 	}
 
 	var decoded jevSystemOneResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, j.maxResponseBytes)).Decode(&decoded); err != nil {
 		return jevSystemOneResponse{}, fmt.Errorf("%s decode response: %w: %w", op, ErrInvalidResponse, err)
 	}
 	return decoded, nil

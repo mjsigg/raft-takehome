@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	DefaultAnthropicBaseURL  = "https://api.anthropic.com"
-	DefaultClaudeTimeout     = 15 * time.Second
-	DefaultClaudeMaxTokens   = 4096
-	claudeMessagesPath       = "/v1/messages"
+	DefaultAnthropicBaseURL = "https://api.anthropic.com"
+	DefaultClaudeTimeout    = 15 * time.Second
+	DefaultClaudeMaxTokens  = 4096
+	DefaultMaxResponseBytes = 256 << 10
+	claudeMessagesPath      = "/v1/messages"
 )
 
 // ClaudeConfig holds the parsed upstream metadata and token budgets for ClaudeClient.
@@ -27,6 +28,7 @@ type ClaudeConfig struct {
 	APIKey               string
 	Model                string
 	Timeout              time.Duration
+	MaxResponseBytes     int64
 	MaxOutputTokens      int
 	ThinkingBudgetTokens int
 }
@@ -37,6 +39,7 @@ type ClaudeClient struct {
 	baseURL              string
 	apiKey               string
 	model                string
+	maxResponseBytes     int64
 	maxOutputTokens      int
 	thinkingBudgetTokens int
 	client               *http.Client
@@ -120,6 +123,10 @@ func NewClaudeClient(cfg ClaudeConfig) (*ClaudeClient, error) {
 	if timeout <= 0 {
 		timeout = DefaultClaudeTimeout
 	}
+	maxResponse := cfg.MaxResponseBytes
+	if maxResponse <= 0 {
+		maxResponse = DefaultMaxResponseBytes
+	}
 	maxTokens := cfg.MaxOutputTokens
 	if maxTokens <= 0 {
 		maxTokens = DefaultClaudeMaxTokens
@@ -134,6 +141,7 @@ func NewClaudeClient(cfg ClaudeConfig) (*ClaudeClient, error) {
 		baseURL:              strings.TrimRight(parsed.String(), "/"),
 		apiKey:               apiKey,
 		model:                model,
+		maxResponseBytes:     maxResponse,
 		maxOutputTokens:      maxTokens,
 		thinkingBudgetTokens: cfg.ThinkingBudgetTokens,
 		client:               &http.Client{Timeout: timeout},
@@ -370,7 +378,7 @@ func (c *ClaudeClient) sendMessages(ctx context.Context, payload claudeRequest) 
 		return claudeResponse{}, providerStatusError("Claude", resp.StatusCode)
 	}
 	var decoded claudeResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, c.maxResponseBytes)).Decode(&decoded); err != nil {
 		return claudeResponse{}, fmt.Errorf("Claude decode response: %w: %w", ErrInvalidResponse, err)
 	}
 	return decoded, nil

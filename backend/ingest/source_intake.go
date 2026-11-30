@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,12 +19,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mjsigg/raft-takehome/backend/ai"
+	"github.com/mjsigg/raft-takehome/backend/config"
+	"github.com/mjsigg/raft-takehome/backend/deals"
 	"golang.org/x/net/html"
 )
 
 type SourceOutcome string
 
 const (
+	// SourcePending means the check has not reached an outcome yet.
+	SourcePending          SourceOutcome = "pending"
 	SourceFetchFailed      SourceOutcome = "fetch_failed"
 	SourceUnsupported      SourceOutcome = "unsupported"
 	SourceIrrelevant       SourceOutcome = "irrelevant"
@@ -33,13 +38,46 @@ const (
 	SourceCandidates       SourceOutcome = "candidates_produced"
 )
 
+// RunState tracks whether a check is in flight, separately from the last known outcome.
+type RunState string
+
+const (
+	RunIdle        RunState = "idle"
+	RunRunning     RunState = "running"
+	RunInterrupted RunState = "interrupted"
+)
+
+// Stage names one step in a run's event stream.
+type Stage string
+
+const (
+	StageVerifyURL     Stage = "verify_url"
+	StageExtract       Stage = "extract"
+	StageVerifyContent Stage = "verify_content"
+	StageNormalize     Stage = "normalize"
+	StageDone          Stage = "done"
+	StageLinks         Stage = "links"
+	StageError         Stage = "error"
+)
+
+type StageState string
+
+const (
+	StageRunning StageState = "running"
+	StageOK      StageState = "ok"
+	StageWarn    StageState = "warn"
+	StageFail    StageState = "fail"
+)
+
 // StageEvent reports live per-stage progress during CheckPublicSource.
 type StageEvent struct {
-	Stage     string          `json:"stage"`
-	State     string          `json:"state"`
+	Stage     Stage           `json:"stage"`
+	State     StageState      `json:"state"`
 	Summary   string          `json:"summary"`
 	Source    string          `json:"source,omitempty"`
 	Depth     int             `json:"depth,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	ParentID  string          `json:"parent_id,omitempty"`
 	ElapsedMs int64           `json:"elapsed_ms,omitempty"`
 	Warnings  []string        `json:"warnings,omitempty"`
 	Document  *SourceDocument `json:"document,omitempty"`
@@ -65,85 +103,241 @@ type SourceDocument struct {
 	LastError           string            `json:"last_error,omitempty"`
 	Outcome             SourceOutcome     `json:"outcome"`
 	Candidates          []SourceCandidate `json:"candidates"`
+	RunState            RunState          `json:"run_state"`
+	RunStartedAt        *time.Time        `json:"run_started_at,omitempty"`
+	ParentID            string            `json:"parent_id,omitempty"`
+	Depth               int               `json:"depth"`
+	FocusMerchant       string            `json:"focus_merchant,omitempty"`
+	// NormalizePrompt is the exact System 2 prompt for this document, including any merchant focus.
+	NormalizePrompt string     `json:"normalize_prompt,omitempty"`
+	Links           *LinkStats `json:"links,omitempty"`
+
+	runRowID string
 }
 
-func CheckPublicSource(ctx context.Context, pool *pgxpool.Pool, target *url.URL, original string, gate ai.SourceGate, extractor SourceExtractor, maxInputBytes int) (SourceDocument, error) {
-	return CheckPublicSourceStream(ctx, pool, target, original, gate, extractor, maxInputBytes, SourceOptions{}, nil)
+// LinkStats summarizes how many of a page's depth-1 candidate links have been checked.
+type LinkStats struct {
+	Total    int `json:"total"`
+	Followed int `json:"followed"`
+	Failed   int `json:"failed"`
 }
 
-const (
-	maxRecursiveDepth = 1
-	maxDetailHops     = 3
-)
+// maxRecursiveDepth is a structural rule, not a tunable: children never spawn children.
+const maxRecursiveDepth = 1
 
+// SourceLimits are the operational bounds on source runs, set in config/app.yaml.
+type SourceLimits struct {
+	RunTimeout       time.Duration
+	ChildRunTimeout  time.Duration
+	SaveTimeout      time.Duration
+	WriteGrace       time.Duration
+	Heartbeat        time.Duration
+	MaxConcurrent    int
+	ChildLinksPerRun int
+	RecentDocuments  int
+	ChunkMaxChars    int
+	ChunkConcurrency int
+	MaxChunks        int
+	Fetch            FetchLimits
+	Overpass         OverpassLimits
+}
+
+// FetchLimits bounds outbound public page fetches.
+type FetchLimits struct {
+	Timeout               time.Duration
+	DialTimeout           time.Duration
+	TLSHandshakeTimeout   time.Duration
+	ResponseHeaderTimeout time.Duration
+	MaxRedirects          int
+	MaxHeaderBytes        int64
+	MaxPageBytes          int64
+	MaxCaptionBytes       int64
+}
+
+// OverpassLimits holds the endpoints to try in order and bounds each attempt.
+type OverpassLimits struct {
+	BaseURLs         []string
+	Timeout          time.Duration
+	MaxResponseBytes int64
+}
+
+// TotalTimeout is the longest a scan can take if every endpoint times out.
+func (l OverpassLimits) TotalTimeout() time.Duration {
+	return time.Duration(len(l.BaseURLs)) * l.Timeout
+}
+
+// SourceLimitsFromConfig expects values already checked by config.Load.
+func SourceLimitsFromConfig(cfg config.IngestConfig) SourceLimits {
+	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
+	return SourceLimits{
+		RunTimeout:       seconds(cfg.RunTimeoutSeconds),
+		ChildRunTimeout:  seconds(cfg.ChildRunTimeoutSeconds),
+		SaveTimeout:      seconds(cfg.SaveTimeoutSeconds),
+		WriteGrace:       seconds(cfg.WriteGraceSeconds),
+		Heartbeat:        seconds(cfg.HeartbeatSeconds),
+		MaxConcurrent:    cfg.MaxConcurrentRuns,
+		ChildLinksPerRun: cfg.ChildLinksPerRun,
+		RecentDocuments:  cfg.RecentDocuments,
+		ChunkMaxChars:    cfg.ChunkMaxChars,
+		ChunkConcurrency: cfg.ChunkConcurrency,
+		MaxChunks:        cfg.MaxChunks,
+		Fetch: FetchLimits{
+			Timeout:               seconds(cfg.Fetch.TimeoutSeconds),
+			DialTimeout:           seconds(cfg.Fetch.DialTimeoutSeconds),
+			TLSHandshakeTimeout:   seconds(cfg.Fetch.TLSHandshakeTimeoutSeconds),
+			ResponseHeaderTimeout: seconds(cfg.Fetch.ResponseHeaderTimeoutSeconds),
+			MaxRedirects:          cfg.Fetch.MaxRedirects,
+			MaxHeaderBytes:        cfg.Fetch.MaxHeaderBytes,
+			MaxPageBytes:          cfg.Fetch.MaxPageBytes,
+			MaxCaptionBytes:       cfg.Fetch.MaxCaptionBytes,
+		},
+		Overpass: OverpassLimits{
+			BaseURLs:         cfg.Overpass.BaseURLs,
+			Timeout:          seconds(cfg.Overpass.TimeoutSeconds),
+			MaxResponseBytes: cfg.Overpass.MaxResponseBytes,
+		},
+	}
+}
+
+// CheckPublicSourceStream runs one source check and, at depth 0, its bounded depth-1 hops.
+// Every started run ends as a recorded outcome, or as run_state 'interrupted' when the
+// submitter disconnects or the server stops before the check finishes.
 func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *url.URL, original string, gate ai.SourceGate, extractor SourceExtractor, maxInputBytes int, opts SourceOptions, onEvent func(StageEvent)) (SourceDocument, error) {
+	budget := opts.Limits.RunTimeout
+	if opts.Depth > 0 {
+		budget = opts.Limits.ChildRunTimeout
+	}
+	ctx, cancelRun := context.WithTimeout(ctx, budget)
+	defer cancelRun()
+
+	emit := func(ev StageEvent) {
+		if onEvent == nil {
+			return
+		}
+		ev.Depth, ev.URL, ev.ParentID = opts.Depth, target.String(), opts.ParentID
+		if ev.Source == "" {
+			ev.Source = target.Hostname()
+		}
+		onEvent(ev)
+	}
+
 	seen := time.Now().UTC()
-	if opts.CachedDoc == nil && pool != nil {
+	if opts.CachedDoc == nil {
 		if existing, ok := loadExistingSourceByURL(ctx, pool, target.String()); ok {
 			opts.CachedDoc = &existing
 		}
 	}
-	doc := checkPublicSource(ctx, publicSourceClient(), target, gate, extractor, maxInputBytes, opts, onEvent)
-	doc.FirstSeenAt, doc.LastCheckedAt = seen, time.Now().UTC()
-	doc.OriginalURL = strings.TrimSpace(original)
-	// Keep a completed check even if the submitter closes the page during the fetch.
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	saved, err := recordSourceCheck(saveCtx, pool, target.String(), doc)
+
+	var saved SourceDocument
+	if opts.FollowLinksOnly {
+		if opts.CachedDoc == nil || opts.CachedDoc.Outcome != SourceCandidates {
+			return SourceDocument{}, fmt.Errorf("%w: check this page before following its links", deals.ErrInvalidInput)
+		}
+		saved = *opts.CachedDoc
+	} else {
+		runID, err := beginSourceCheck(ctx, pool, target, original, opts, seen)
+		if err != nil {
+			return SourceDocument{}, fmt.Errorf("begin source check: %w", err)
+		}
+		// Re-panics after recording, so callers still see the crash.
+		defer func() {
+			if r := recover(); r != nil {
+				panicCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.Limits.SaveTimeout)
+				defer cancel()
+				_ = markSourceInterrupted(panicCtx, pool, runID)
+				panic(r)
+			}
+		}()
+		slog.Info("source check started", "url", target.String(), "depth", opts.Depth)
+
+		doc := checkPublicSource(ctx, publicSourceClient(opts.Limits.Fetch), target, gate, extractor, maxInputBytes, opts, emit)
+		doc.FirstSeenAt, doc.LastCheckedAt = seen, time.Now().UTC()
+		doc.OriginalURL = strings.TrimSpace(original)
+		doc.ParentID, doc.Depth, doc.runRowID = opts.ParentID, opts.Depth, runID
+
+		// Saving outlives the request so a finished check survives a closed page.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.Limits.SaveTimeout)
+		defer cancel()
+		failed := doc.Outcome == SourceFetchFailed || doc.Outcome == SourceExtractionFailed
+		if failed && errors.Is(ctx.Err(), context.Canceled) {
+			// The submitter went away. Cancellation says nothing about the source itself.
+			slog.Warn("source check interrupted", "url", target.String(), "depth", opts.Depth)
+			return SourceDocument{}, errors.Join(ctx.Err(), markSourceInterrupted(saveCtx, pool, runID))
+		}
+		if failed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			doc.LastError = fmt.Sprintf("timed out: exceeded the time budget (%s per child, %s per submission)", opts.Limits.ChildRunTimeout, opts.Limits.RunTimeout)
+		}
+		saved, err = recordSourceCheck(saveCtx, pool, target.String(), doc)
+		if err != nil {
+			return SourceDocument{}, errors.Join(err, markSourceInterrupted(saveCtx, pool, runID))
+		}
+		slog.Info("source check finished", "url", target.String(), "depth", opts.Depth,
+			"outcome", saved.Outcome, "elapsed_ms", time.Since(seen).Milliseconds(), "error", saved.LastError)
+	}
+
+	if saved.Outcome == SourceCandidates && opts.Depth == 0 {
+		if stats, err := sourceLinkStats(ctx, pool, saved.Candidates); err == nil {
+			saved.Links = &stats
+		}
+	}
+	emit(StageEvent{Stage: StageDone, State: StageOK, Summary: string(saved.Outcome), Source: saved.Publisher, Document: &saved})
+
+	// Bounded depth-1 recursion: follow the next Limits.ChildLinksPerRun links that have not been
+	// checked yet, and await all child runs before returning.
+	if opts.Depth >= maxRecursiveDepth || saved.Outcome != SourceCandidates || ctx.Err() != nil {
+		return saved, nil
+	}
+	hops, err := nextSourceHops(ctx, pool, saved, opts.Limits.ChildLinksPerRun)
 	if err != nil {
-		return SourceDocument{}, err
+		slog.Error("select child links", "url", target.String(), "error", err)
+		emit(StageEvent{Stage: StageLinks, State: StageFail, Summary: "could not select child links"})
+		return saved, nil
 	}
-	if onEvent != nil {
-		onEvent(StageEvent{Stage: "done", State: "ok", Summary: string(saved.Outcome), Source: saved.Publisher, Depth: opts.Depth, Document: &saved})
+	if len(hops) == 0 {
+		return saved, nil
 	}
+	var wg sync.WaitGroup
+	for _, h := range hops {
+		wg.Add(1)
+		go func(h sourceHop) {
+			defer wg.Done()
+			childEvent := func(summary string) {
+				if onEvent != nil {
+					onEvent(StageEvent{Stage: StageError, State: StageFail, Summary: summary, Source: h.target.Hostname(),
+						URL: h.target.String(), ParentID: saved.ID, Depth: opts.Depth + 1})
+				}
+			}
+			// A panic in this goroutine would otherwise take down the whole server.
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("child source check panicked", "url", h.target.String(), "panic", r, "stack", string(debug.Stack()))
+					childEvent("Child check crashed; see server log.")
+				}
+			}()
+			childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1, ParentID: saved.ID, Limits: opts.Limits}
+			if _, err := CheckPublicSourceStream(ctx, pool, h.target, h.target.String(), gate, extractor, maxInputBytes, childOpts, onEvent); err != nil {
+				slog.Error("child source check failed", "url", h.target.String(), "parent", saved.CanonicalURL, "error", err)
+				childEvent("Child check could not be saved.")
+			}
+		}(h)
+	}
+	wg.Wait()
 
-	// Bounded depth-1 recursion: concurrently follow up to maxDetailHops unique anchor links
-	// discovered on grounded candidates and await all child runs before returning.
-	if opts.Depth < maxRecursiveDepth && saved.Outcome == SourceCandidates {
-		type hop struct {
-			target   *url.URL
-			merchant string
-		}
-		var hops []hop
-		seenURLs := map[string]bool{saved.CanonicalURL: true}
-		for _, c := range saved.Candidates {
-			if c.State == CandidateError || c.DetailURL == "" || seenURLs[c.DetailURL] {
-				continue
-			}
-			parsed, parseErr := ParsePublicSourceURL(c.DetailURL)
-			if parseErr != nil {
-				continue
-			}
-			seenURLs[c.DetailURL] = true
-			hops = append(hops, hop{target: parsed, merchant: c.Listing.ObservedMerchant})
-			if len(hops) >= maxDetailHops {
-				break
-			}
-		}
-		if len(hops) > 0 {
-			var wg sync.WaitGroup
-			sem := make(chan struct{}, maxDetailHops)
-			for _, h := range hops {
-				wg.Add(1)
-				go func(h hop) {
-					defer wg.Done()
-					sem <- struct{}{}
-					defer func() { <-sem }()
-					childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1}
-					_, _ = CheckPublicSourceStream(ctx, pool, h.target, h.target.String(), gate, extractor, maxInputBytes, childOpts, onEvent)
-				}(h)
-			}
-			wg.Wait()
+	if ctx.Err() == nil {
+		if stats, err := sourceLinkStats(ctx, pool, saved.Candidates); err == nil {
+			saved.Links = &stats
+			emit(StageEvent{Stage: StageLinks, State: StageOK, Summary: "links updated", Document: &saved})
 		}
 	}
-
 	return saved, nil
 }
 
 func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL, gate ai.SourceGate, extractor SourceExtractor, maxInputBytes int, opts SourceOptions, onEvent func(StageEvent)) SourceDocument {
 	doc := SourceDocument{
 		CanonicalURL: target.String(), Publisher: target.Hostname(),
-		Outcome: SourceFetchFailed, Candidates: make([]SourceCandidate, 0),
+		Outcome: SourcePending, Candidates: make([]SourceCandidate, 0),
+		RunState: RunIdle, FocusMerchant: strings.TrimSpace(opts.FocusMerchant),
+		NormalizePrompt: normalizeInstructions(opts.FocusMerchant),
 	}
 	emit := func(ev StageEvent) {
 		if onEvent != nil {
@@ -151,7 +345,7 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 			if ev.Source == "" {
 				ev.Source = target.Hostname()
 			}
-			if ev.Document == nil && ev.State != "running" {
+			if ev.Document == nil && ev.State != StageRunning {
 				snap := doc
 				if len(snap.CleanedText) > 1000 {
 					snap.TextPreview = snap.CleanedText[:1000]
@@ -166,29 +360,30 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	}
 
 	t0 := time.Now()
-	emit(StageEvent{Stage: "verify_url", State: "running", Summary: "fetching " + target.Hostname()})
-	page, err := fetchPublicSource(ctx, client, target)
+	emit(StageEvent{Stage: StageVerifyURL, State: StageRunning, Summary: "fetching " + target.Hostname()})
+	page, err := fetchPublicSource(ctx, client, target, opts.Limits.Fetch.MaxPageBytes)
 	if err != nil {
+		doc.Outcome = SourceFetchFailed
 		doc.LastError = err.Error()
-		emit(StageEvent{Stage: "verify_url", State: "fail", Summary: "fetch failed", ElapsedMs: time.Since(t0).Milliseconds()})
+		emit(StageEvent{Stage: StageVerifyURL, State: StageFail, Summary: "fetch failed", ElapsedMs: time.Since(t0).Milliseconds()})
 		return doc
 	}
 	doc.CanonicalURL, doc.Publisher = page.url.String(), page.url.Hostname()
-	doc.Outcome = SourceUnsupported
 	if !page.html {
+		doc.Outcome = SourceUnsupported
 		doc.LastError = "response content-type is not HTML"
-		emit(StageEvent{Stage: "verify_url", State: "warn", Summary: "unsupported content type", ElapsedMs: time.Since(t0).Milliseconds()})
+		emit(StageEvent{Stage: StageVerifyURL, State: StageWarn, Summary: "unsupported content type", ElapsedMs: time.Since(t0).Milliseconds()})
 		return doc
 	}
-	emit(StageEvent{Stage: "verify_url", State: "ok", Summary: "200 OK · " + doc.Publisher, ElapsedMs: time.Since(t0).Milliseconds()})
+	emit(StageEvent{Stage: StageVerifyURL, State: StageOK, Summary: "200 OK · " + doc.Publisher, ElapsedMs: time.Since(t0).Milliseconds()})
 
 	tExtract := time.Now()
-	emit(StageEvent{Stage: "extract", State: "running", Summary: "parsing HTML → cleaned_text"})
+	emit(StageEvent{Stage: StageExtract, State: StageRunning, Summary: "parsing HTML → cleaned_text"})
 	article, err := html.Parse(strings.NewReader(string(page.body)))
 	if err != nil {
 		doc.Outcome = SourceExtractionFailed
 		doc.LastError = err.Error()
-		emit(StageEvent{Stage: "extract", State: "fail", Summary: "HTML parse error", ElapsedMs: time.Since(tExtract).Milliseconds()})
+		emit(StageEvent{Stage: StageExtract, State: StageFail, Summary: "HTML parse error", ElapsedMs: time.Since(tExtract).Milliseconds()})
 		return doc
 	}
 	var main *html.Node
@@ -226,7 +421,7 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	}
 	text := visibleNodeText(main)
 	if isYouTubeURL(page.url) {
-		if ytText, ok := extractYouTubeText(ctx, client, string(page.body)); ok {
+		if ytText, ok := extractYouTubeText(ctx, client, string(page.body), opts.Limits.Fetch.MaxCaptionBytes); ok {
 			text = ytText
 			opts.Sections = nil
 		}
@@ -238,7 +433,9 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		limit = 96 << 10
 	}
 	if text == "" || len(text) > limit {
-		emit(StageEvent{Stage: "extract", State: "warn", Summary: "empty or over 96 KB budget", ElapsedMs: time.Since(tExtract).Milliseconds()})
+		doc.Outcome = SourceUnsupported
+		doc.LastError = fmt.Sprintf("page text is empty or over the %d-byte budget", limit)
+		emit(StageEvent{Stage: StageExtract, State: StageWarn, Summary: fmt.Sprintf("empty or over %d-byte budget", limit), ElapsedMs: time.Since(tExtract).Milliseconds()})
 		return doc
 	}
 	sum := sha256.Sum256([]byte(text))
@@ -247,7 +444,9 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 
 	// Short-circuit Jev + Claude when the fetched page's SHA-256 content_hash is unchanged
 	// (unless the reviewer explicitly requested a human gate override).
-	if !opts.BypassGate && opts.CachedDoc != nil && opts.CachedDoc.ContentHash != "" && opts.CachedDoc.ContentHash == doc.ContentHash &&
+	// A focused extraction only answers for its own merchant, so it is not reused for other requests.
+	focusReusable := opts.CachedDoc != nil && (opts.CachedDoc.FocusMerchant == "" || opts.CachedDoc.FocusMerchant == doc.FocusMerchant)
+	if !opts.BypassGate && focusReusable && opts.CachedDoc.ContentHash != "" && opts.CachedDoc.ContentHash == doc.ContentHash &&
 		(opts.CachedDoc.Outcome == SourceCandidates || opts.CachedDoc.Outcome == SourceIrrelevant || opts.CachedDoc.Outcome == SourceNoCandidates) {
 		doc.GateProvider = opts.CachedDoc.GateProvider
 		doc.GateConfidence = opts.CachedDoc.GateConfidence
@@ -255,20 +454,22 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		doc.Method = opts.CachedDoc.Method
 		doc.Outcome = opts.CachedDoc.Outcome
 		doc.Candidates = opts.CachedDoc.Candidates
+		doc.FocusMerchant = opts.CachedDoc.FocusMerchant
+		doc.NormalizePrompt = normalizeInstructions(doc.FocusMerchant)
 		emit(StageEvent{
-			Stage:     "extract",
-			State:     "ok",
+			Stage:     StageExtract,
+			State:     StageOK,
 			Summary:   fmt.Sprintf("%.1f KB · %s (cached)", float64(len(text))/1024.0, doc.ContentHash[:8]),
 			ElapsedMs: time.Since(tExtract).Milliseconds(),
 		})
-		emit(StageEvent{Stage: "verify_content", State: "ok", Summary: "cached · unchanged"})
-		emit(StageEvent{Stage: "normalize", State: "ok", Summary: fmt.Sprintf("cached · %d candidate(s)", len(doc.Candidates))})
+		emit(StageEvent{Stage: StageVerifyContent, State: StageOK, Summary: "cached · unchanged"})
+		emit(StageEvent{Stage: StageNormalize, State: StageOK, Summary: fmt.Sprintf("cached · %d candidate(s)", len(doc.Candidates))})
 		return doc
 	}
 
 	emit(StageEvent{
-		Stage:     "extract",
-		State:     "ok",
+		Stage:     StageExtract,
+		State:     StageOK,
 		Summary:   fmt.Sprintf("%.1f KB · %s", float64(len(text))/1024.0, doc.ContentHash[:8]),
 		ElapsedMs: time.Since(tExtract).Milliseconds(),
 	})
@@ -278,16 +479,16 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		doc.GateProvider = "human_override"
 		doc.GateConfidence = &conf
 		doc.GateKind = "override"
-		emit(StageEvent{Stage: "verify_content", State: "ok", Summary: "human override · gate bypassed"})
+		emit(StageEvent{Stage: StageVerifyContent, State: StageOK, Summary: "human override · gate bypassed"})
 	} else if gate != nil {
 		tGate := time.Now()
-		emit(StageEvent{Stage: "verify_content", State: "running", Summary: "running System 1 intent gate"})
+		emit(StageEvent{Stage: StageVerifyContent, State: StageRunning, Summary: "running System 1 intent gate"})
 		verdict, err := gate.CheckSourceRelevance(ctx, doc.CanonicalURL, text)
 		if err != nil {
 			slog.Warn("source gate failed", "publisher", doc.Publisher, "error", err)
 			doc.Outcome = SourceExtractionFailed
 			doc.LastError = err.Error()
-			emit(StageEvent{Stage: "verify_content", State: "fail", Summary: "gate error", ElapsedMs: time.Since(tGate).Milliseconds()})
+			emit(StageEvent{Stage: StageVerifyContent, State: StageFail, Summary: "gate error", ElapsedMs: time.Since(tGate).Milliseconds()})
 			return doc
 		}
 		conf := verdict.Confidence
@@ -297,14 +498,14 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		gateSummary := fmt.Sprintf("%s · %s · %.0f%%", verdict.Provider, verdict.Kind, verdict.Confidence*100)
 		if !verdict.Relevant {
 			doc.Outcome = SourceIrrelevant
-			emit(StageEvent{Stage: "verify_content", State: "fail", Summary: "blocked · " + gateSummary, ElapsedMs: time.Since(tGate).Milliseconds()})
+			emit(StageEvent{Stage: StageVerifyContent, State: StageFail, Summary: "blocked · " + gateSummary, ElapsedMs: time.Since(tGate).Milliseconds()})
 			return doc
 		}
-		emit(StageEvent{Stage: "verify_content", State: "ok", Summary: gateSummary, ElapsedMs: time.Since(tGate).Milliseconds()})
+		emit(StageEvent{Stage: StageVerifyContent, State: StageOK, Summary: gateSummary, ElapsedMs: time.Since(tGate).Milliseconds()})
 	}
 	if extractor == nil {
 		doc.Outcome = SourceUnavailable
-		emit(StageEvent{Stage: "normalize", State: "warn", Summary: "Claude key unset"})
+		emit(StageEvent{Stage: StageNormalize, State: StageWarn, Summary: "Claude key unset"})
 		return doc
 	}
 	var anchors []pageAnchor
@@ -312,14 +513,14 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		anchors = extractPageAnchors(main, page.url)
 	}
 	tNorm := time.Now()
-	emit(StageEvent{Stage: "normalize", State: "running", Summary: "Claude normalizing offers"})
+	emit(StageEvent{Stage: StageNormalize, State: StageRunning, Summary: "Claude normalizing offers"})
 	doc.Method = "claude"
 	candidates, warnings, err := extractSourceCandidates(ctx, extractor, text, doc, opts, anchors)
 	if err != nil {
 		slog.Warn("source extraction failed", "publisher", doc.Publisher, "error", err)
 		doc.Outcome = SourceExtractionFailed
 		doc.LastError = err.Error()
-		emit(StageEvent{Stage: "normalize", State: "fail", Summary: "extraction error", Warnings: warnings, ElapsedMs: time.Since(tNorm).Milliseconds()})
+		emit(StageEvent{Stage: StageNormalize, State: StageFail, Summary: "extraction error", Warnings: warnings, ElapsedMs: time.Since(tNorm).Milliseconds()})
 		return doc
 	}
 	docYear := detectDocumentYear(doc.CanonicalURL, article, doc.PublisherModifiedAt)
@@ -336,6 +537,9 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 				}
 			}
 			candidates[i].MissingFields = filtered
+			if len(filtered) == 0 && candidates[i].State == CandidateIncomplete {
+				candidates[i].State = CandidateComplete
+			}
 		}
 		if candidates[i].Listing.Year != nil && *candidates[i].Listing.Year < currentYear {
 			staleTag := fmt.Sprintf("stale_year_%d", *candidates[i].Listing.Year)
@@ -355,19 +559,19 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		} else if len(warnings) > 0 {
 			summary = fmt.Sprintf("%d passed · %d skipped", len(candidates), len(warnings))
 		}
-		normState := "ok"
+		normState := StageOK
 		if docYear > 0 && docYear < currentYear {
-			normState = "warn"
+			normState = StageWarn
 		}
 		emit(StageEvent{
-			Stage:     "normalize",
+			Stage:     StageNormalize,
 			State:     normState,
 			Summary:   summary,
 			Warnings:  warnings,
 			ElapsedMs: time.Since(tNorm).Milliseconds(),
 		})
 	} else {
-		emit(StageEvent{Stage: "normalize", State: "warn", Summary: "0 candidates", Warnings: warnings, ElapsedMs: time.Since(tNorm).Milliseconds()})
+		emit(StageEvent{Stage: StageNormalize, State: StageWarn, Summary: "0 candidates", Warnings: warnings, ElapsedMs: time.Since(tNorm).Milliseconds()})
 	}
 	return doc
 }
@@ -388,7 +592,7 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 	}
 	defer tx.Rollback(ctx)
 	// Serialize registry writes, not the outbound fetches, so URL aliases resolve consistently.
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(271982405)"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", sourceRegistryLock); err != nil {
 		return SourceDocument{}, err
 	}
 
@@ -407,8 +611,9 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 		// A lead recorded before a redirect could be resolved keeps its ID when first promoted.
 		if _, err := tx.Exec(ctx, `
 			UPDATE source_documents SET canonical_url = $2
-			WHERE canonical_url = $1 AND outcome = 'fetch_failed' AND last_extracted_at IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM source_documents WHERE canonical_url = $2)`, submitted, doc.CanonicalURL); err != nil {
+			WHERE canonical_url = $1 AND outcome = ANY($3::text[]) AND last_extracted_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM source_documents WHERE canonical_url = $2)`, submitted, doc.CanonicalURL,
+			[]string{string(SourcePending), string(SourceFetchFailed)}); err != nil {
 			return SourceDocument{}, err
 		}
 	}
@@ -421,8 +626,10 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 		INSERT INTO source_documents
 			(canonical_url, original_url, submitted_urls, publisher, first_seen_at, last_checked_at,
 			 last_extracted_at, publisher_modified_at, extraction_method,
-			 gate_provider, gate_confidence, gate_kind, content_hash, cleaned_text, last_error, outcome, candidates)
-		VALUES ($1,$2,ARRAY[$3::text],$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb)
+			 gate_provider, gate_confidence, gate_kind, content_hash, cleaned_text, last_error, outcome, candidates,
+			 parent_id, depth, focus_merchant, run_state)
+		VALUES ($1,$2,ARRAY[$3::text],$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,
+		        (SELECT id FROM source_documents WHERE id::text = $18),$19,$20,$21)
 		ON CONFLICT (canonical_url) DO UPDATE SET
 			submitted_urls = CASE WHEN $3 = ANY(source_documents.submitted_urls)
 			                 THEN source_documents.submitted_urls
@@ -442,21 +649,39 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 			last_error = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.last_error ELSE source_documents.last_error END,
 			outcome = CASE WHEN EXCLUDED.last_checked_at >= source_documents.last_checked_at THEN EXCLUDED.outcome ELSE source_documents.outcome END,
 			candidates = CASE WHEN EXCLUDED.last_extracted_at IS NOT NULL AND
-			 (source_documents.last_extracted_at IS NULL OR EXCLUDED.last_extracted_at >= source_documents.last_extracted_at) THEN EXCLUDED.candidates ELSE source_documents.candidates END
+			 (source_documents.last_extracted_at IS NULL OR EXCLUDED.last_extracted_at >= source_documents.last_extracted_at) THEN EXCLUDED.candidates ELSE source_documents.candidates END,
+			run_state = EXCLUDED.run_state,
+			run_started_at = NULL,
+			parent_id = COALESCE(source_documents.parent_id, EXCLUDED.parent_id),
+			depth = LEAST(source_documents.depth, EXCLUDED.depth),
+			focus_merchant = CASE WHEN EXCLUDED.last_extracted_at IS NOT NULL THEN EXCLUDED.focus_merchant ELSE source_documents.focus_merchant END
 		RETURNING id::text, canonical_url, original_url, publisher, first_seen_at, last_checked_at,
 		          last_extracted_at, publisher_modified_at, extraction_method,
 		          gate_provider, gate_confidence, gate_kind, content_hash,
-		          length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates`,
+		          length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
+		          COALESCE(parent_id::text, ''), depth, focus_merchant, run_state`,
 		doc.CanonicalURL, doc.OriginalURL, submitted, doc.Publisher, doc.FirstSeenAt, doc.LastCheckedAt,
 		doc.LastExtractedAt, doc.PublisherModifiedAt, doc.Method,
 		string(doc.GateProvider), doc.GateConfidence, doc.GateKind, doc.ContentHash, doc.CleanedText,
-		doc.LastError, doc.Outcome, doc.Candidates,
+		doc.LastError, doc.Outcome, doc.Candidates, doc.ParentID, doc.Depth, doc.FocusMerchant,
+		RunIdle,
 	).Scan(&doc.ID, &doc.CanonicalURL, &doc.OriginalURL, &doc.Publisher, &doc.FirstSeenAt,
 		&doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt, &doc.Method,
 		&doc.GateProvider, &doc.GateConfidence, &doc.GateKind, &doc.ContentHash,
-		&doc.ContentBytes, &doc.TextPreview, &doc.LastError, &doc.Outcome, &doc.Candidates)
+		&doc.ContentBytes, &doc.TextPreview, &doc.LastError, &doc.Outcome, &doc.Candidates,
+		&doc.ParentID, &doc.Depth, &doc.FocusMerchant, &doc.RunState)
 	if err != nil {
 		return SourceDocument{}, fmt.Errorf("save source check: %w", err)
+	}
+	doc.NormalizePrompt = normalizeInstructions(doc.FocusMerchant)
+	// A redirect can land on a different document than the row that tracked this run.
+	if doc.runRowID != "" && doc.runRowID != doc.ID {
+		if _, err := tx.Exec(ctx, `DELETE FROM source_documents WHERE id = $1::uuid AND outcome = $2`, doc.runRowID, SourcePending); err != nil {
+			return SourceDocument{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE source_documents SET run_state = $2, run_started_at = NULL WHERE id = $1::uuid`, doc.runRowID, RunIdle); err != nil {
+			return SourceDocument{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return SourceDocument{}, err
@@ -464,13 +689,21 @@ func recordSourceCheck(ctx context.Context, pool *pgxpool.Pool, submitted string
 	return doc, nil
 }
 
-func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool) ([]SourceDocument, error) {
+// ListSourceDocuments returns the most recent top-level pages plus all of their child pages.
+func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool, recent int) ([]SourceDocument, error) {
 	rows, err := pool.Query(ctx, `
+		WITH top AS (
+			SELECT id FROM source_documents WHERE depth = 0 OR parent_id IS NULL
+			ORDER BY last_checked_at DESC, id LIMIT $1
+		)
 		SELECT id::text, canonical_url, original_url, publisher, first_seen_at, last_checked_at,
 		       last_extracted_at, publisher_modified_at, extraction_method,
 		       gate_provider, gate_confidence, gate_kind, content_hash,
-		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates
-		FROM source_documents ORDER BY last_checked_at DESC, id LIMIT 10`)
+		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
+		       run_state, run_started_at, COALESCE(parent_id::text, ''), depth, focus_merchant
+		FROM source_documents
+		WHERE id IN (SELECT id FROM top) OR parent_id IN (SELECT id FROM top)
+		ORDER BY last_checked_at DESC, id`, recent)
 	if err != nil {
 		return nil, err
 	}
@@ -482,12 +715,26 @@ func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool) ([]SourceDocum
 			&doc.FirstSeenAt, &doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt,
 			&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
 			&doc.ContentHash, &doc.ContentBytes, &doc.TextPreview,
-			&doc.LastError, &doc.Outcome, &doc.Candidates); err != nil {
+			&doc.LastError, &doc.Outcome, &doc.Candidates,
+			&doc.RunState, &doc.RunStartedAt, &doc.ParentID, &doc.Depth, &doc.FocusMerchant); err != nil {
 			return nil, err
 		}
+		doc.NormalizePrompt = normalizeInstructions(doc.FocusMerchant)
 		docs = append(docs, doc)
 	}
-	return docs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range docs {
+		if docs[i].Outcome == SourceCandidates && docs[i].Depth == 0 {
+			stats, err := sourceLinkStats(ctx, pool, docs[i].Candidates)
+			if err != nil {
+				return nil, err
+			}
+			docs[i].Links = &stats
+		}
+	}
+	return docs, nil
 }
 
 func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalURL string) (SourceDocument, bool) {
@@ -499,18 +746,21 @@ func loadExistingSourceByURL(ctx context.Context, pool *pgxpool.Pool, canonicalU
 		SELECT id::text, canonical_url, original_url, publisher, first_seen_at, last_checked_at,
 		       last_extracted_at, publisher_modified_at, extraction_method,
 		       gate_provider, gate_confidence, gate_kind, content_hash,
-		       last_error, outcome, candidates
+		       length(cleaned_text), left(cleaned_text, 1000), last_error, outcome, candidates,
+		       run_state, COALESCE(parent_id::text, ''), depth, focus_merchant
 		FROM source_documents
 		WHERE canonical_url = $1`, canonicalURL,
 	).Scan(
 		&doc.ID, &doc.CanonicalURL, &doc.OriginalURL, &doc.Publisher,
 		&doc.FirstSeenAt, &doc.LastCheckedAt, &doc.LastExtractedAt, &doc.PublisherModifiedAt,
 		&doc.Method, &doc.GateProvider, &doc.GateConfidence, &doc.GateKind,
-		&doc.ContentHash, &doc.LastError, &doc.Outcome, &doc.Candidates,
+		&doc.ContentHash, &doc.ContentBytes, &doc.TextPreview, &doc.LastError, &doc.Outcome, &doc.Candidates,
+		&doc.RunState, &doc.ParentID, &doc.Depth, &doc.FocusMerchant,
 	)
 	if err != nil {
 		return SourceDocument{}, false
 	}
+	doc.NormalizePrompt = normalizeInstructions(doc.FocusMerchant)
 	return doc, true
 }
 

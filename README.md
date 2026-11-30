@@ -16,13 +16,20 @@ Open **http://localhost:8080** (override host ports with `APP_PORT=8081 POSTGRES
 
 ### Zero-Key Fallback vs. Live AI Keys
 
-The app runs out of the box with **zero API keys** (deterministic triage fallback, local OSM area scanning, multi-year Postgres storage, map & planner). To enable the live AI pipeline, set optional environment variables (via `.env`, shell export, or `bws run`):
+The app runs out of the box with **zero API keys** (deterministic triage fallback, local OSM area scanning, multi-year Postgres storage, map & planner). To enable the live AI pipeline, inject the optional keys below.
 
 | Env Var | Optional | Enables |
 | :--- | :---: | :--- |
 | `TYPESAFE_API_KEY` | Yes | **System 1 Gate (TypeSafe Jev)** — fast relevance classification (`roundup` / `single_venue` / `news` / `unrelated`) before LLM extraction |
 | `ANTHROPIC_API_KEY` | Yes | **System 2 Extraction (Claude Haiku 5.5)**, **Live Web Discovery (`web_search_20250305`)**, and **AI Route Planner (Claude Sonnet 5.5)** |
 | `DATABASE_URL` | Auto in Compose | PostgreSQL connection string |
+
+### Configuration and Secrets
+
+- **Settings** live in [config/app.yaml](config/app.yaml). `APP_CONFIG_OVERLAY` names a small overlay with environment differences: [compose.yaml](config/compose.yaml) or [gcp.yaml](config/gcp.yaml).
+- **Secrets** (`DATABASE_URL`, `TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY`) live in Bitwarden Secrets Manager under those names and are injected at runtime by `make up-ai`, which reads the `bws-access-token` Keychain item. Without Keychain, export `BWS_ACCESS_TOKEN` and use `bws run -- 'docker compose up --build'`. Values are never stored in this repo.
+- **Other environment variables:** `PORT` (set by Cloud Run), `APP_CONFIG_PATH`, and `APP_CONFIG_OVERLAY`. Compose also reads `APP_PORT` and `POSTGRES_PORT`.
+- **Write access** (`server.access`): `local` accepts loopback clients, `local_container` accepts localhost URLs through Docker, and `read_only` blocks all writes and AI calls. The GCP overlay is `read_only` because the app has no login.
 
 ---
 
@@ -92,23 +99,13 @@ All routes are centralized in [backend/server/routes.go](backend/server/routes.g
 
 ## Local Development & Tests
 
-```bash
-# Start Postgres (adjust POSTGRES_PORT if 5432 is in use)
-POSTGRES_PORT=5433 docker compose up -d postgres
+Run `make` to list targets. The common ones:
 
-# Backend tests
-cd backend
-go vet ./...
-go test ./...
+| Command | Does |
+| :--- | :--- |
+| `make up` | Full Docker Compose stack without AI keys |
+| `make up-ai` | Same, with keys injected from Bitwarden |
+| `make run` / `make run-ai` | Server on the host with Postgres in Docker; output also goes to `backend/logs/server.log` |
+| `make test` | Backend vet and tests, frontend typecheck |
 
-# Frontend typecheck & build
-cd ../frontend
-npm ci
-npm run build
-
-# Run unified backend serving frontend/dist
-cd ../backend
-PORT=8081 DATABASE_URL="postgres://raft:raft@127.0.0.1:5433/raft?sslmode=disable" go run .
-```
-
-Non-secret runtime configuration lives in [config/app.yaml](config/app.yaml) (`server`, `database`, `ai`, `app`); secrets are injected strictly via environment variables.
+Ports default to 8080 (app) and 5433 (Postgres), for example `make up APP_PORT=8090`. Set `RAFT_SOURCE_TEST_DATABASE_URL` to a disposable PostgreSQL database to also run the database tests.

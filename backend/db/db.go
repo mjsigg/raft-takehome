@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/mjsigg/raft-takehome/backend/config"
 	"github.com/pressly/goose/v3"
 )
 
@@ -14,12 +15,17 @@ import (
 var migrationsFS embed.FS
 
 // Connect opens a PostgreSQL connection pool and verifies connectivity with a ping.
-func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+func Connect(ctx context.Context, databaseURL string, limits config.DatabaseConfig) (*pgxpool.Pool, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("db.Connect: database URL is required")
 	}
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	poolCfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("db.Connect: parse database URL: %w", err)
+	}
+	poolCfg.MaxConns, poolCfg.MinConns = limits.MaxConns, limits.MinConns
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("db.Connect: create pool: %w", err)
 	}

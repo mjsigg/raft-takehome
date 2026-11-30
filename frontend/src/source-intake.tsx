@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 const SOURCE_ENDPOINT = '/api/source-documents';
 
 const OUTCOME_LABELS = {
+  pending: 'Not finished',
   fetch_failed: 'Fetch failed',
   unsupported: 'Unsupported content type',
   irrelevant: 'Blocked by System 1 gate',
@@ -68,6 +69,13 @@ type SourceDocument = {
   last_error?: string;
   outcome: SourceOutcome;
   candidates: SourceCandidate[];
+  run_state?: 'idle' | 'running' | 'interrupted';
+  run_started_at?: string | null;
+  parent_id?: string;
+  depth?: number;
+  focus_merchant?: string;
+  normalize_prompt?: string;
+  links?: { total: number; followed: number; failed: number };
 };
 
 type IntakeSettings = {
@@ -75,12 +83,14 @@ type IntakeSettings = {
   default_model: string;
   available_models: string[];
   timezone: string;
+  stream_silence_seconds: number;
+  child_links_per_run: number;
 };
 
 type SourceList = {
   enabled: boolean;
   timezone?: string;
-  settings?: IntakeSettings;
+  settings: IntakeSettings;
   prompts?: SourcePrompts;
   documents: SourceDocument[];
 };
@@ -95,11 +105,13 @@ type LiveStage = {
 };
 
 type StageEvent = {
-  stage: StageKey | 'done' | 'error';
+  stage: StageKey | 'done' | 'error' | 'links';
   state: StageState;
   summary: string;
   source?: string;
   depth?: number;
+  url?: string;
+  parent_id?: string;
   elapsed_ms?: number;
   warnings?: string[];
   document?: SourceDocument;
@@ -114,8 +126,9 @@ type IntakeRun =
       activeStage: StageKey;
       partialDoc?: SourceDocument;
       warnings?: string[];
+      parentID?: string;
     }
-  | { key: string; status: 'error'; submittedURL: string; message: string }
+  | { key: string; status: 'error'; submittedURL: string; message: string; parentID?: string }
   | { key: string; status: 'done'; doc: SourceDocument; timings?: Partial<Record<StageKey, number>>; warnings?: string[] };
 
 function initialLiveStages(): LiveStage[] {
@@ -168,6 +181,9 @@ function parseSourceList(raw: unknown): ParseResult<SourceList> {
   if (!isRecord(raw) || typeof raw.enabled !== 'boolean' || !Array.isArray(raw.documents)) {
     return { ok: false, error: 'SourceDocumentsResponse invalid shape' };
   }
+  if (!isRecord(raw.settings) || typeof raw.settings.stream_silence_seconds !== 'number' || typeof raw.settings.child_links_per_run !== 'number') {
+    return { ok: false, error: 'SourceDocumentsResponse missing intake settings' };
+  }
   const docs: SourceDocument[] = [];
   for (const item of raw.documents) {
     const parsed = parseSourceDocument(item);
@@ -179,7 +195,7 @@ function parseSourceList(raw: unknown): ParseResult<SourceList> {
     value: {
       enabled: raw.enabled,
       timezone: typeof raw.timezone === 'string' ? raw.timezone : undefined,
-      settings: isRecord(raw.settings) ? (raw.settings as unknown as IntakeSettings) : undefined,
+      settings: raw.settings as unknown as IntakeSettings,
       prompts: isRecord(raw.prompts) ? (raw.prompts as unknown as SourcePrompts) : undefined,
       documents: docs,
     },
@@ -204,6 +220,8 @@ function parseStageEvent(raw: unknown): ParseResult<StageEvent> {
       summary: raw.summary,
       source: typeof raw.source === 'string' ? raw.source : undefined,
       depth: typeof raw.depth === 'number' ? raw.depth : undefined,
+      url: typeof raw.url === 'string' ? raw.url : undefined,
+      parent_id: typeof raw.parent_id === 'string' ? raw.parent_id : undefined,
       elapsed_ms: typeof raw.elapsed_ms === 'number' ? raw.elapsed_ms : undefined,
       warnings: Array.isArray(raw.warnings) ? raw.warnings.filter((w): w is string => typeof w === 'string') : undefined,
       document,
@@ -261,6 +279,16 @@ function formatDuration(ms?: number): string {
 }
 
 function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, number>>): Array<{ key: StageKey; title: string; summary: string; elapsed: string; state: StageState }> {
+  if (doc.outcome === 'pending') {
+    const running = doc.run_state === 'running';
+    const rows: Array<[StageKey, string]> = [
+      ['verify_url', 'VerifyURL'], ['extract', 'Extract'], ['verify_content', 'VerifyContent'],
+      ['normalize', 'Normalize'], ['promote', 'CompareAndPromote'],
+    ];
+    return rows.map(([key, title]) => key === 'verify_url'
+      ? { key, title, summary: running ? 'running on server' : 'interrupted before finishing', elapsed: '', state: running ? 'running' : 'fail' }
+      : { key, title, summary: 'not reached', elapsed: '', state: 'skip' });
+  }
   const urlState: StageState =
     doc.outcome === 'fetch_failed' ? 'fail' : doc.outcome === 'unsupported' ? 'warn' : 'ok';
   const urlSummary =
@@ -287,6 +315,8 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
     contentSummary = `${doc.gate_provider} · ${doc.gate_kind || 'unknown'} · ${pct}`;
   }
 
+  const reviewCount = doc.candidates.filter(c => c.state === 'error').length;
+  const readyCount = doc.candidates.length - reviewCount;
   let normState: StageState = 'skip';
   let normSummary = 'skipped';
   switch (doc.outcome) {
@@ -303,13 +333,17 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
       normSummary = '0 candidates';
       break;
     case 'candidates_produced':
-      normState = 'ok';
-      normSummary = `${doc.candidates.length} candidate${doc.candidates.length === 1 ? '' : 's'}`;
+      normState = reviewCount > 0 ? 'warn' : 'ok';
+      normSummary = reviewCount > 0
+        ? `${readyCount} passed · ${reviewCount} failed checks`
+        : `${readyCount} candidate${readyCount === 1 ? '' : 's'}`;
       break;
   }
 
   const promoteState: StageState = doc.candidates.length > 0 ? 'review' : 'skip';
-  const promoteSummary = doc.candidates.length > 0 ? `${doc.candidates.length} ready for review` : 'no candidates';
+  const promoteSummary = doc.candidates.length > 0
+    ? `${readyCount} ready${reviewCount > 0 ? ` · ${reviewCount} need review` : ''}`
+    : 'no candidates';
 
   return [
     { key: 'verify_url', title: 'VerifyURL', summary: urlSummary, elapsed: formatDuration(timings?.verify_url), state: urlState },
@@ -448,6 +482,7 @@ function CompareCandidateCard({
           url: candidate.detail_url,
           focus_merchant: businessName,
           depth: 1,
+          parent_id: docID,
         }),
       });
       if (!res.ok) {
@@ -998,6 +1033,8 @@ function StageInspector({
   busy,
   onDeepCheck,
   onBypassGate,
+  onFollowLinks,
+  linksPerRun,
 }: {
   doc: SourceDocument;
   stage: StageKey;
@@ -1007,6 +1044,8 @@ function StageInspector({
   busy: boolean;
   onDeepCheck: (detailURL: string, merchant: string) => void;
   onBypassGate: (sourceURL: string) => void;
+  onFollowLinks: (sourceURL: string) => void;
+  linksPerRun: number;
 }) {
   const pct = doc.gate_confidence != null ? Math.round(doc.gate_confidence * 100) : null;
   const gateState: StageState = doc.outcome === 'irrelevant' ? 'fail' : doc.gate_provider ? 'ok' : 'skip';
@@ -1134,11 +1173,11 @@ function StageInspector({
               <span className={
                 doc.outcome === 'candidates_produced'
                   ? 'tui-mark-ok'
-                  : doc.outcome === 'extraction_failed'
+                  : doc.outcome === 'extraction_failed' || (doc.outcome === 'pending' && doc.run_state === 'interrupted')
                     ? 'tui-err-line'
                     : 'tui-verb'
               }>
-                {OUTCOME_LABELS[doc.outcome]} ({doc.outcome})
+                {doc.outcome === 'pending' && doc.run_state === 'interrupted' ? 'Interrupted' : OUTCOME_LABELS[doc.outcome]} ({doc.outcome})
               </span>
             </dd>
             <dt>reason</dt>
@@ -1149,14 +1188,45 @@ function StageInspector({
                   ? `Claude checked ${formatBytes(doc.content_bytes)}${doc.gate_provider === 'human_override' ? ' after human gate override' : ''} and returned 0 grounded offers.`
                   : doc.outcome === 'candidates_produced'
                     ? `Extracted ${doc.candidates.length} candidate(s) via ${doc.extraction_method || 'claude'}${doc.gate_provider === 'human_override' ? ' (human gate override)' : ''}.`
-                    : OUTCOME_LABELS[doc.outcome]}
+                    : doc.outcome === 'pending'
+                      ? doc.run_state === 'interrupted'
+                        ? 'The page was closed or the server stopped before this check finished.'
+                        : 'Waiting for this stage to finish.'
+                      : OUTCOME_LABELS[doc.outcome]}
             </dd>
             <dt>source</dt><dd><a href={doc.canonical_url} target="_blank" rel="noopener noreferrer">{doc.canonical_url} ↗</a></dd>
             <dt>gate</dt><dd>{doc.gate_provider || 'none'}{doc.gate_kind ? ` · ${doc.gate_kind}` : ''}</dd>
             <dt>method</dt><dd>{doc.extraction_method || 'none'}</dd>
             <dt>extracted</dt><dd>{formatTime(doc.last_extracted_at, timezone)}</dd>
             <dt>candidates</dt><dd>{doc.candidates.length}</dd>
+            {doc.focus_merchant && (
+              <>
+                <dt>focus</dt><dd>{doc.focus_merchant}</dd>
+              </>
+            )}
+            {doc.links && doc.links.total > 0 && (
+              <>
+                <dt>child links</dt>
+                <dd>
+                  {doc.links.total} found · {doc.links.followed} checked
+                  {doc.links.failed > 0 ? ` (${doc.links.failed} failed)` : ''}
+                </dd>
+              </>
+            )}
           </dl>
+          {doc.links && doc.links.followed < doc.links.total && (
+            <div className="tui-bulk-bar">
+              <span className="tui-dim">{doc.links.total - doc.links.followed} child links not checked yet. Each one can use a Claude call.</span>
+              <button
+                type="button"
+                className="tui-promote-btn"
+                disabled={busy}
+                onClick={() => onFollowLinks(doc.canonical_url)}
+              >
+                Follow next {Math.min(linksPerRun, doc.links.total - doc.links.followed)} →
+              </button>
+            </div>
+          )}
           {doc.last_error && doc.outcome === 'extraction_failed' && (
             <div className="tui-error-box">
               <div className="tui-col-label">Failure detail</div>
@@ -1171,10 +1241,10 @@ function StageInspector({
               </ul>
             </details>
           )}
-          {prompts?.normalize_prompt && (
+          {(doc.normalize_prompt || prompts?.normalize_prompt) && (
             <details className="tui-raw-json">
               <summary>System 2 prompt</summary>
-              <pre>{prompts.normalize_prompt}</pre>
+              <pre>{doc.normalize_prompt || prompts?.normalize_prompt}</pre>
             </details>
           )}
           {prompts?.normalize_schema !== undefined && (
@@ -1326,10 +1396,8 @@ export function SourceIntake({
         const data = parsed.value;
         setEnabled(data.enabled);
         if (data.timezone) setTimezone(data.timezone);
-        if (data.settings) {
-          setSettings(data.settings);
-          setSelectedModel(data.settings.default_model || data.settings.available_models?.[0] || '');
-        }
+        setSettings(data.settings);
+        setSelectedModel(data.settings.default_model || data.settings.available_models?.[0] || '');
         setPrompts(data.prompts);
         const loaded: IntakeRun[] = data.documents.map(doc => ({ key: doc.id, status: 'done', doc }));
         setRuns(loaded);
@@ -1345,9 +1413,10 @@ export function SourceIntake({
     return () => controller.abort();
   }, []);
 
-  async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean }) {
+  async function submitURL(rawURL: string, opts?: { focusMerchant?: string; depth?: number; bypassGate?: boolean; parentID?: string; followLinks?: boolean }) {
     const trimmed = rawURL.trim();
-    if (busy || !enabled || !trimmed) return;
+    if (busy || !enabled || !settings || !trimmed) return;
+    const silenceSeconds = settings.stream_silence_seconds;
     setBusy(true);
     setLoadError('');
 
@@ -1357,10 +1426,23 @@ export function SourceIntake({
     setSelectedRunKey(runKey);
     const runTimings: Partial<Record<StageKey, number>> = {};
     let runWarnings: string[] = [];
+    const childPrefix = `child-${runKey}-`;
+    const controller = new AbortController();
+    let silent = false;
+    let silenceTimer = 0;
+    const resetSilenceTimer = () => {
+      window.clearTimeout(silenceTimer);
+      silenceTimer = window.setTimeout(() => {
+        silent = true;
+        controller.abort();
+      }, silenceSeconds * 1000);
+    };
 
     try {
+      resetSilenceTimer();
       const response = await fetch(SOURCE_ENDPOINT, {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
@@ -1371,6 +1453,8 @@ export function SourceIntake({
           ...(opts?.focusMerchant ? { focus_merchant: opts.focusMerchant } : {}),
           ...(opts?.depth ? { depth: opts.depth } : {}),
           ...(opts?.bypassGate ? { bypass_gate: true } : {}),
+          ...(opts?.parentID ? { parent_id: opts.parentID } : {}),
+          ...(opts?.followLinks ? { follow_links: true } : {}),
         }),
       });
       if (!response.ok) {
@@ -1389,6 +1473,29 @@ export function SourceIntake({
         let buffer = '';
 
         const handleEvent = (ev: StageEvent) => {
+          // Children share a publisher, so a run is identified by its submitted URL. Depth alone
+          // is not enough: a manual deep-check is depth 1 but is the run the reviewer started.
+          const isChild = (ev.depth ?? 0) > 0 && !opts?.depth;
+          const childURL = ev.url || ev.source || 'child link';
+          const targetKey = isChild ? `${childPrefix}${childURL}` : runKey;
+          if (ev.stage === 'error' && isChild) {
+            const failedChild: IntakeRun = {
+              key: targetKey, status: 'error', submittedURL: childURL, message: ev.summary, parentID: ev.parent_id,
+            };
+            setRuns(prev => [...prev.filter(item => item.key !== targetKey), failedChild]);
+            return;
+          }
+          if (ev.stage === 'links') {
+            const updated = ev.document;
+            if (updated) {
+              setRuns(prev => prev.map(item => (item.status === 'done' && item.doc.id === updated.id
+                ? { ...item, doc: updated }
+                : item)));
+            } else {
+              setLoadError(ev.summary);
+            }
+            return;
+          }
           if (ev.stage === 'error') {
             setRuns(prev => prev.map(item => (item.key === runKey
               ? { key: runKey, status: 'error', submittedURL: trimmed, message: ev.summary || 'Source check failed.' }
@@ -1398,11 +1505,10 @@ export function SourceIntake({
           if (ev.stage === 'done' && ev.document) {
             const checked = ev.document;
             const doneKey = `${checked.id}-${checked.last_checked_at}`;
-            if ((ev.depth ?? 0) > 0) {
-              const childKey = `child-${runKey}-${ev.source || checked.publisher}`;
+            if (isChild) {
               setRuns(prev => {
                 const filtered = prev.filter(item =>
-                  item.key !== childKey && !(item.status === 'done' && item.doc.id === checked.id));
+                  item.key !== targetKey && !(item.status === 'done' && item.doc.id === checked.id));
                 return [...filtered, { key: doneKey, status: 'done', doc: checked }];
               });
               return;
@@ -1416,13 +1522,11 @@ export function SourceIntake({
             });
             setSelectedRunKey(doneKey);
             setExpandedRuns(prev => ({ ...prev, [doneKey]: true }));
-            setSelectedStage(checked.candidates.length > 0 ? 'promote' : checked.outcome === 'extraction_failed' ? 'normalize' : 'verify_content');
+            setSelectedStage(opts?.followLinks ? 'normalize' : checked.candidates.length > 0 ? 'promote' : checked.outcome === 'extraction_failed' ? 'normalize' : 'verify_content');
             setURL('');
             return;
           }
           const stageKey = ev.stage as StageKey;
-          const isChild = (ev.depth ?? 0) > 0;
-          const targetKey = isChild ? `child-${runKey}-${ev.source || 'link'}` : runKey;
           if (!isChild) {
             if (ev.elapsed_ms !== undefined) runTimings[stageKey] = ev.elapsed_ms;
             if (ev.warnings && ev.warnings.length > 0) runWarnings = ev.warnings;
@@ -1447,7 +1551,8 @@ export function SourceIntake({
                 {
                   key: targetKey,
                   status: 'running',
-                  submittedURL: `${ev.source || 'detail link'} [depth 1]`,
+                  submittedURL: childURL,
+                  parentID: ev.parent_id,
                   stages: updateStages(initialLiveStages()),
                   activeStage: stageKey,
                   partialDoc: ev.document,
@@ -1470,6 +1575,7 @@ export function SourceIntake({
 
         while (true) {
           const { done, value } = await reader.read();
+          resetSilenceTimer();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const frames = buffer.split('\n\n');
@@ -1514,6 +1620,15 @@ export function SourceIntake({
         ? { key: runKey, status: 'error', submittedURL: trimmed, message: 'Network error checking source.' }
         : item)));
     } finally {
+      window.clearTimeout(silenceTimer);
+      // Nothing can update these cards once the stream is gone, so none may stay 'running'.
+      const message = silent
+        ? `Failed: no response from the server for ${silenceSeconds}s.`
+        : 'Failed: the connection ended before this check finished.';
+      setRuns(prev => prev.map(item => (
+        item.status === 'running' && (item.key === runKey || item.key.startsWith(childPrefix))
+          ? { key: item.key, status: 'error', submittedURL: item.submittedURL, message, parentID: item.parentID }
+          : item)));
       setBusy(false);
     }
   }
@@ -1539,6 +1654,16 @@ export function SourceIntake({
       setSearchingWeb(false);
     }
   }
+
+  // Children are listed directly under the page whose link produced them.
+  const parentIDOf = (r: IntakeRun) => (r.status === 'done' ? r.doc.parent_id : r.parentID) || '';
+  const topDocIDs = new Set(runs.flatMap(r => (r.status === 'done' && !r.doc.depth ? [r.doc.id] : [])));
+  const isNested = (r: IntakeRun) =>
+    topDocIDs.has(parentIDOf(r)) && !(r.status === 'done' && !r.doc.depth);
+  const orderedRuns = runs.filter(r => !isNested(r)).flatMap(r => [
+    r,
+    ...(r.status === 'done' ? runs.filter(c => isNested(c) && parentIDOf(c) === r.doc.id) : []),
+  ]);
 
   const activeRun = runs.find(r => r.key === selectedRunKey) ?? runs[0];
 
@@ -1724,7 +1849,7 @@ export function SourceIntake({
             {runs.length === 0 && enabled && !loadError && (
               <p className="tui-dim">Submit a public URL above to run the 5-stage contract pipeline.</p>
             )}
-            {runs.filter(run => {
+            {orderedRuns.filter(run => {
               if (runFilter === 'all' || run.status === 'running') return true;
               if (run.status === 'error') return runFilter === 'fail';
               const st = deriveStages(run.doc, run.timings);
@@ -1732,9 +1857,10 @@ export function SourceIntake({
               return tone === runFilter;
             }).map(run => {
               const isSelectedRun = activeRun?.key === run.key;
+              const childClass = isNested(run) ? ' tui-run-block--child' : '';
               if (run.status === 'running') {
                 return (
-                  <div key={run.key} className="tui-run-block tui-run-block--active">
+                  <div key={run.key} className={`tui-run-block tui-run-block--active${childClass}`}>
                     <button
                       type="button"
                       className="tui-run-summary"
@@ -1771,7 +1897,7 @@ export function SourceIntake({
               }
               if (run.status === 'error') {
                 return (
-                  <div key={run.key} className="tui-run-block tui-run-block--active">
+                  <div key={run.key} className={`tui-run-block tui-run-block--fail${childClass}`}>
                     <div className="tui-line">
                       <span className="tui-verb">Pipeline</span>
                       <span className="tui-arg">({run.submittedURL})</span>
@@ -1789,7 +1915,7 @@ export function SourceIntake({
                   ? 'warn'
                   : 'ok';
               return (
-                <div key={run.key} className={`tui-run-block tui-run-block--${runTone}${isSelectedRun ? ' tui-run-block--active' : ''}`}>
+                <div key={run.key} className={`tui-run-block tui-run-block--${runTone}${isSelectedRun ? ' tui-run-block--active' : ''}${childClass}`}>
                   <button
                     type="button"
                     className="tui-run-summary"
@@ -1800,7 +1926,10 @@ export function SourceIntake({
                     }}
                   >
                     <span className="tui-stage-arrow" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
-                    <span className="tui-verb">{run.doc.publisher}</span>
+                    <span className="tui-verb" title={run.doc.canonical_url}>
+                      {isNested(run) ? run.doc.focus_merchant || run.doc.canonical_url : run.doc.publisher}
+                    </span>
+                    {run.doc.run_state === 'interrupted' && <span className="tui-err-text">interrupted</span>}
                     <span className="tui-time">{formatTime(run.doc.last_checked_at, timezone)}</span>
                     <span className={`tui-mark tui-mark-${runTone}`}>{statusMark(runTone)}</span>
                   </button>
@@ -1822,7 +1951,7 @@ export function SourceIntake({
                             <span className="tui-stage-label">{stage.title}</span>
                             <span className="tui-stage-summary">{stage.summary}</span>
                             {stage.elapsed && <span className="tui-elapsed">{stage.elapsed}</span>}
-                            <span className={`tui-mark tui-mark-${stage.state}`}>{statusMark(stage.state)}</span>
+                            <StageStatusMark state={stage.state} />
                           </button>
                         );
                       })}
@@ -1837,13 +1966,15 @@ export function SourceIntake({
             {activeRun?.status === 'done' ? (
               <StageInspector
                 doc={activeRun.doc}
+                linksPerRun={settings?.child_links_per_run ?? 0}
+                onFollowLinks={sourceURL => void submitURL(sourceURL, { followLinks: true })}
                 stage={selectedStage}
                 prompts={prompts}
                 timezone={timezone}
                 warnings={activeRun.warnings}
                 busy={busy}
                 onDeepCheck={(detailURL, merchant) => {
-                  void submitURL(detailURL, { focusMerchant: merchant, depth: 1 });
+                  void submitURL(detailURL, { focusMerchant: merchant, depth: 1, parentID: activeRun.doc.id });
                 }}
                 onBypassGate={sourceURL => {
                   void submitURL(sourceURL, { bypassGate: true });
@@ -1858,6 +1989,8 @@ export function SourceIntake({
                 {activeRun.partialDoc ? (
                   <StageInspector
                     doc={activeRun.partialDoc}
+                    linksPerRun={settings?.child_links_per_run ?? 0}
+                onFollowLinks={sourceURL => void submitURL(sourceURL, { followLinks: true })}
                     stage={selectedStage}
                     prompts={prompts}
                     timezone={timezone}

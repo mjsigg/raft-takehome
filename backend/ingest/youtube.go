@@ -28,7 +28,7 @@ func isYouTubeURL(u *url.URL) bool {
 
 // extractYouTubeText extracts the public video title, description, and English
 // caption transcript (when available) from a fetched YouTube watch page.
-func extractYouTubeText(ctx context.Context, client *http.Client, rawHTML string) (string, bool) {
+func extractYouTubeText(ctx context.Context, client *http.Client, rawHTML string, maxCaptionBytes int64) (string, bool) {
 	var parts []string
 
 	if m := ytTitleRe.FindStringSubmatch(rawHTML); len(m) == 2 {
@@ -61,7 +61,7 @@ func extractYouTubeText(ctx context.Context, client *http.Client, rawHTML string
 				}
 			}
 			if chosen != "" {
-				if transcript, err := fetchYouTubeCaptions(ctx, client, chosen); err == nil && transcript != "" {
+				if transcript, err := fetchYouTubeCaptions(ctx, client, chosen, maxCaptionBytes); err == nil && transcript != "" {
 					parts = append(parts, "Transcript: "+transcript)
 				}
 			}
@@ -74,7 +74,7 @@ func extractYouTubeText(ctx context.Context, client *http.Client, rawHTML string
 	return strings.Join(parts, " "), true
 }
 
-func fetchYouTubeCaptions(ctx context.Context, client *http.Client, captionURL string) (string, error) {
+func fetchYouTubeCaptions(ctx context.Context, client *http.Client, captionURL string, maxBytes int64) (string, error) {
 	parsed, err := ParsePublicSourceURL(captionURL)
 	if err != nil {
 		return "", err
@@ -92,7 +92,7 @@ func fetchYouTubeCaptions(ctx context.Context, client *http.Client, captionURL s
 	if resp.StatusCode != http.StatusOK {
 		return "", nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 	if err != nil {
 		return "", err
 	}

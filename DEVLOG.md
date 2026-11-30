@@ -1,5 +1,19 @@
 # Devlog — raft-takehome
 
+## 2026-11-29 — Source Run Lifecycle & Child Links
+
+- **Symptom:** a depth-1 card (110 Grill) spun forever on Normalize. Its stream had ended, the browser had no timeout, and runs were saved only on completion, so nothing recorded it. Why the server process stopped is unknown.
+- **Run state:** `010_source_runs.sql` adds a `pending` outcome, `run_state` (`idle` / `running` / `interrupted`), `parent_id`, `depth`, and `focus_merchant`. A run is recorded before work starts. Startup marks leftover `running` rows `interrupted` (assumes a single app instance). A disconnect marks the run interrupted and keeps prior evidence.
+- **Limits:** run, child, save, heartbeat, and silence timeouts plus link, concurrency, and chunk limits live under `ingest` in `config/app.yaml`. Server, fetch, Overpass, and AI response limits are in `config/app.yaml` too, and `database.max_conns` / `min_conns` are now applied (they were ignored). `/api/stream` no longer inherits the 30s write timeout. Startup rejects inconsistent values, and the browser reads its limits from the settings response. Any card still running when its stream ends becomes failed. Panics in child and chunk goroutines are logged instead of stopping the server.
+- **Child links:** cards are keyed by child URL and nested under their parent. Each run follows the next `ingest.child_links_per_run` unchecked links; **Follow next** continues without re-checking the page. Child failures are logged and shown.
+- **Config and hosting:** settings are in YAML with `compose.yaml` / `gcp.yaml` overlays, secrets come from Bitwarden, and the env overrides for AI settings and seed path are gone. `server.access` replaces the loopback-only check, which rejects every request arriving through Docker or Cloud Run. Writes are blocked on the GCP overlay until authentication is chosen.
+- **Dropped sections:** a chunk whose offers all failed validation was discarded, so a live military.com run lost 23 merchants and still showed green. Those offers now go to Needs Review, the chunk failure is logged, and Normalize shows a warning. The metro dropdown field names were also fixed.
+- **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, and `test`.
+- **Accuracy:** promote summary splits ready and needs-review, the displayed System 2 prompt includes the merchant focus, year inference completes a candidate, and the OSM crawl checks `candidates_produced` (it compared against a value that never occurs).
+- **Verified:** vet, race tests, the PostgreSQL lifecycle test on a throwaway container, and the frontend build. A clean Compose stack and a live military.com run with 3 child links also worked in the browser, before the dropped-section fix. A server dying mid-run, promotion, and the map with deals are not yet exercised in the browser.
+
+---
+
 ## 2026-11-29 — Go Architecture Cleanup & Playbook Bookmark
 
 ### Completed

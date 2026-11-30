@@ -34,13 +34,19 @@ func run() error {
 	if cfgPath == "" {
 		cfgPath = "../config/app.yaml"
 	}
-	cfg, err := config.Load(cfgPath)
+	cfg, err := config.Load(cfgPath, os.Getenv("APP_CONFIG_OVERLAY"))
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.Server.LogLevel)); err != nil {
+		return fmt.Errorf("set log level: %w", err)
+	}
+	slog.SetLogLoggerLevel(level)
+
 	// 2. Connect to Postgres and run embedded goose migrations.
-	pool, err := db.Connect(ctx, cfg.Secrets.DatabaseURL)
+	pool, err := db.Connect(ctx, cfg.Secrets.DatabaseURL, cfg.Database)
 	if err != nil {
 		return fmt.Errorf("connect db: %w", err)
 	}
@@ -51,12 +57,16 @@ func run() error {
 	}
 	slog.Info("database connected and migrated")
 
+	// Runs still marked 'running' belong to a server process that no longer exists.
+	if stale, err := ingest.InterruptStaleRuns(ctx, pool); err != nil {
+		return fmt.Errorf("interrupt stale source runs: %w", err)
+	} else if stale > 0 {
+		slog.Warn("marked unfinished source runs as interrupted", "count", stale)
+	}
+
 	// 3. Seed multi-year Veterans Day dataset once if seed_on_startup is enabled and DB is empty.
 	if cfg.App.SeedOnStartup {
-		seedPath := os.Getenv("SEED_DATA_PATH")
-		if seedPath == "" {
-			seedPath = "../data/seed_deals.json"
-		}
+		seedPath := cfg.App.SeedPath
 		if _, statErr := os.Stat(seedPath); statErr == nil {
 			summary, err := ingest.LoadSeed(ctx, pool, seedPath)
 			if err != nil {
@@ -87,7 +97,7 @@ func run() error {
 		"extractor_enabled", aiSvc.Extractor != nil,
 		"timezone", cfg.App.Timezone,
 	)
-	broker := server.NewBroker()
+	broker := server.NewBroker(time.Duration(cfg.Server.StreamKeepaliveSeconds) * time.Second)
 
 	httpServer := &http.Server{
 		Addr:         fmt.Sprintf(":%d", cfg.Server.Port),
@@ -110,7 +120,7 @@ func run() error {
 		return err
 	case <-ctx.Done():
 		slog.Info("shutting down http server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeoutSeconds)*time.Second)
 		defer cancel()
 		return httpServer.Shutdown(shutdownCtx)
 	}

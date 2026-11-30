@@ -14,12 +14,6 @@ import (
 	"github.com/mjsigg/raft-takehome/backend/deals"
 )
 
-var overpassEndpoints = []string{
-	"https://overpass-api.de/api/interpreter",
-	"https://overpass.kumi.systems/api/interpreter",
-	"https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-}
-
 // LocalBusinessLead is a small-business lead discovered via OSM Overpass with
 // at least one public website or social handle ready for Jev/Claude screening.
 type LocalBusinessLead struct {
@@ -36,7 +30,7 @@ type LocalBusinessLead struct {
 
 // ScanOverpassArea queries OpenStreetMap Overpass for businesses within radiusMeters
 // that expose a website or social contact tag so they can be fed into the pipeline.
-func ScanOverpassArea(ctx context.Context, coords deals.Coords, radiusMeters int, category string, limit int) ([]LocalBusinessLead, error) {
+func ScanOverpassArea(ctx context.Context, coords deals.Coords, radiusMeters int, category string, limit int, limits OverpassLimits) ([]LocalBusinessLead, error) {
 	if radiusMeters <= 0 {
 		radiusMeters = 10_000 // ~6.2 miles (fast indexed Overpass bbox)
 	}
@@ -50,16 +44,16 @@ func ScanOverpassArea(ctx context.Context, coords deals.Coords, radiusMeters int
 		limit = 250
 	}
 
-	query := buildOverpassQuery(coords, radiusMeters, category, limit)
-	body, err := executeOverpassQuery(ctx, query)
+	query := buildOverpassQuery(coords, radiusMeters, category, limit, limits.Timeout)
+	body, err := executeOverpassQuery(ctx, query, limits)
 	if err != nil {
 		return nil, err
 	}
 
 	var parsed struct {
 		Elements []struct {
-			Lat    float64           `json:"lat"`
-			Lon    float64           `json:"lon"`
+			Lat    float64 `json:"lat"`
+			Lon    float64 `json:"lon"`
 			Center *struct {
 				Lat float64 `json:"lat"`
 				Lon float64 `json:"lon"`
@@ -130,7 +124,7 @@ func ScanOverpassArea(ctx context.Context, coords deals.Coords, radiusMeters int
 	return leads, nil
 }
 
-func buildOverpassQuery(coords deals.Coords, radiusMeters int, category string, limit int) string {
+func buildOverpassQuery(coords deals.Coords, radiusMeters int, category string, limit int, timeout time.Duration) string {
 	filter := overpassTagFilter(category)
 	latDelta := float64(radiusMeters) / 111_320.0
 	lonDelta := float64(radiusMeters) / (111_320.0 * math.Max(0.2, math.Cos(coords.Lat*math.Pi/180.0)))
@@ -139,9 +133,9 @@ func buildOverpassQuery(coords deals.Coords, radiusMeters int, category string, 
 		coords.Lat+latDelta, coords.Lon+lonDelta,
 	)
 	// Indexed bounding-box node+way query (much faster than around: great-circle scans).
-	return fmt.Sprintf(`[out:json][timeout:15];
+	return fmt.Sprintf(`[out:json][timeout:%d];
 nw%s["name"]%s["website"];
-out center tags %d;`, bbox, filter, limit)
+out center tags %d;`, int(timeout.Seconds()), bbox, filter, limit)
 }
 
 func overpassTagFilter(category string) string {
@@ -200,12 +194,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func executeOverpassQuery(ctx context.Context, query string) ([]byte, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
+func executeOverpassQuery(ctx context.Context, query string, limits OverpassLimits) ([]byte, error) {
+	client := &http.Client{Timeout: limits.Timeout}
 	form := url.Values{"data": {query}}.Encode()
 	var lastErr error
 
-	for _, endpoint := range overpassEndpoints {
+	for _, endpoint := range limits.BaseURLs {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form))
 		if err != nil {
 			return nil, err
@@ -218,7 +212,7 @@ func executeOverpassQuery(ctx context.Context, query string) ([]byte, error) {
 			lastErr = err
 			continue
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, limits.MaxResponseBytes))
 		resp.Body.Close()
 		if readErr != nil {
 			lastErr = readErr

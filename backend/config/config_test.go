@@ -2,7 +2,9 @@ package config_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -15,7 +17,7 @@ func TestLoadAppYAML(t *testing.T) {
 	t.Setenv("PORT", "9090")
 
 	cfgPath := filepath.Join("..", "..", "config", "app.yaml")
-	cfg, err := config.Load(cfgPath)
+	cfg, err := config.Load(cfgPath, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -62,7 +64,57 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 
 	cfgPath := filepath.Join("..", "..", "config", "app.yaml")
-	if _, err := config.Load(cfgPath); err == nil {
+	if _, err := config.Load(cfgPath, ""); err == nil {
 		t.Fatalf("expected error when DATABASE_URL is missing")
+	}
+}
+
+func TestLoadRejectsInconsistentIngestLimits(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://raft:raft@localhost:5432/raft?sslmode=disable")
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "app.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, pattern, replacement string }{
+		{"child outlives run", `(?m)^  child_run_timeout_seconds: .*$`, "  child_run_timeout_seconds: 100000"},
+		{"child shorter than one extraction", `(?m)^  child_run_timeout_seconds: .*$`, "  child_run_timeout_seconds: 1"},
+		{"silence shorter than heartbeat", `(?m)^  stream_silence_seconds: .*$`, "  stream_silence_seconds: 1"},
+		{"dial outlasts fetch", `(?m)^    dial_timeout_seconds: .*$`, "    dial_timeout_seconds: 1000"},
+		{"insecure overpass endpoint", `https://overpass-api\.de`, "http://overpass-api.de"},
+		{"missing limit", `(?m)^  child_links_per_run: .*$`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "app.yaml")
+			edited := regexp.MustCompile(tc.pattern).ReplaceAllString(string(raw), tc.replacement)
+			if edited == string(raw) {
+				t.Fatal("test did not change the config")
+			}
+			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.Load(path, ""); err == nil || !strings.Contains(err.Error(), "ingest.") {
+				t.Fatalf("expected an ingest config error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadOverlaysChangeOnlyWhatTheyList(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://raft:raft@localhost:5432/raft?sslmode=disable")
+	dir := filepath.Join("..", "..", "config")
+	base, err := config.Load(filepath.Join(dir, "app.yaml"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]config.Access{
+		"compose.yaml": config.AccessLocalContainer, "gcp.yaml": config.AccessReadOnly,
+	} {
+		got, err := config.Load(filepath.Join(dir, "app.yaml"), filepath.Join(dir, file))
+		if err != nil || got.Server.Access != want || got.Server.ListTimeoutSeconds != base.Server.ListTimeoutSeconds || got.AI.ClaudeModel != base.AI.ClaudeModel {
+			t.Fatalf("%s: access %q, %v", file, got.Server.Access, err)
+		}
+	}
+	if base.Server.Access != config.AccessLocal {
+		t.Fatalf("base access = %q, want the strictest local mode", base.Server.Access)
 	}
 }

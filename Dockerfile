@@ -20,8 +20,10 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app/backend
 COPY --from=backend-builder /out/raft-server ./raft-server
 COPY --from=frontend-builder /src/frontend/dist ../frontend/dist
-COPY config/app.yaml ../config/app.yaml
+COPY config/ ../config/
 COPY data/seed_deals.json ../data/seed_deals.json
 
+RUN adduser -D -H app
+USER app
 EXPOSE 8080
 ENTRYPOINT ["./raft-server"]

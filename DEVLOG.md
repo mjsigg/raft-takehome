@@ -29,6 +29,7 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - **Switched to blocks (2026-11-29).** `normalizeOffers` uses citations; the page hash covers block layout; a title that repeats the offer below it is dropped. All 23 pipeline traces match the old behavior except hashes and byte counts. Answer key, 1 live run: 20 of 20 found and every graded field right; the concert and the 10% discount were held.
 - **Browser, stack `raft-test` on 8091 (migrations 012 to 014 applied, 64 deals kept):** example.com page override records username and reason and still finds nothing; Dinova held 4 of 30 and Hacienda's burrito was vouched for and shows the override badge; VA Year-Round held all 173, with 1 section failed; VA News 64 passed, 2 held, 1 warned, Freddy's, AAFES, and Prince St. Pizza correct. The wrong "Restaurants" deal from the first run is still in that test database.
 - **Quotes path deleted.** One extraction path remains. Offers saved before blocks cite nothing, so they must be checked again before they can be promoted.
+- **`gcp-hosting` merged** (through e9917a1), plus that worktree's uncommitted Dockerfile, entrypoint, and hosting notes as of 23:01 on 2026-11-29. Verified: the image builds with and without BuildKit, and a clean no-key `docker compose up --build` migrates to 14, serves the app, and blocks example.com. Compose does not pass a bws token, so local runs never use the cloud database. Nothing was deployed.
 - **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, `down`, `logs`, `db`, `build`, `test`.
 
 ### Verified

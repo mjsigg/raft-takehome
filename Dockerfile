@@ -20,13 +20,14 @@ RUN apk add --no-cache ca-certificates tzdata
 
 # Bitwarden Secrets Manager CLI, pinned and checked against its release SHA-256.
 # The entrypoint uses it only when BWS_ACCESS_TOKEN is set; without it the server starts as before.
-ARG TARGETARCH
 ARG BWS_VERSION=2.1.0
+# apk reports the image architecture with or without BuildKit; TARGETARCH needs BuildKit.
 RUN set -eux; \
-    case "$TARGETARCH" in \
-      amd64) BWS_ARCH=x86_64;  BWS_SHA256=f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6 ;; \
-      arm64) BWS_ARCH=aarch64; BWS_SHA256=eb0f1ae61d1c3b74244d2841233276e05c77e8be4da197ed90fc6248387005e1 ;; \
-      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    BWS_ARCH="$(apk --print-arch)"; \
+    case "$BWS_ARCH" in \
+      x86_64)  BWS_SHA256=f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6 ;; \
+      aarch64) BWS_SHA256=eb0f1ae61d1c3b74244d2841233276e05c77e8be4da197ed90fc6248387005e1 ;; \
+      *) echo "unsupported architecture: $BWS_ARCH" >&2; exit 1 ;; \
     esac; \
     apk add --no-cache --virtual .bws-fetch unzip; \
     wget -qO /tmp/bws.zip "https://github.com/bitwarden/sdk-sm/releases/download/bws-v${BWS_VERSION}/bws-${BWS_ARCH}-unknown-linux-musl-${BWS_VERSION}.zip"; \
@@ -44,7 +45,8 @@ COPY data/seed_deals.json ../data/seed_deals.json
 COPY scripts/entrypoint.sh ./entrypoint.sh
 RUN chmod 0755 ./entrypoint.sh
 
-RUN adduser -D -H app
+# The home directory gives bws a writable place for its state file.
+RUN adduser -D app
 USER app
 EXPOSE 8080
 ENTRYPOINT ["./entrypoint.sh"]

@@ -24,5 +24,8 @@ Follows the global playbook format (`~/workspace/first-mate/playbook/index.md`):
 ### Architecture & Design
 - [decisions.md](architecture/decisions.md) — Current architecture, pipeline rules, config and access decisions, and what is built versus not built for Veterans Day Planner & Navigator. (`architecture`, `pipeline`, `go`, `react`, `postgres`, `jev`, `claude`, `config`)
 
+### Operations
+- [gcp-hosting.md](ops/gcp-hosting.md) — State of the optional Cloud Run deployment, what exists in GCP, and what is left. (`cloud-run`, `cloud-sql`, `deploy`, `secrets`, `demo`)
+
 ### Challenge & Requirements
 - [brief.md](challenge/brief.md) — RAFT Full Stack Tech Challenge requirements, preferred stack, and submission checklist. (`raft`, `requirements`, `submission`, `checklist`)

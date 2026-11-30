@@ -1,0 +1,242 @@
+== fetch error
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url fail "fetch failed" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=fetch_failed method="" gate=/ hash= bytes=0 focus="" err="Get \"https://publisher.example/offers\": connection refused" candidates=[] preview=0
+final url=https://publisher.example/offers outcome=fetch_failed method="" gate=/ hash= bytes=0 focus="" err="Get \"https://publisher.example/offers\": connection refused" candidates=[]
+== http 404
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url fail "fetch failed" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=fetch_failed method="" gate=/ hash= bytes=0 focus="" err="source returned HTTP 404" candidates=[] preview=0
+final url=https://publisher.example/offers outcome=fetch_failed method="" gate=/ hash= bytes=0 focus="" err="source returned HTTP 404" candidates=[]
+== not html
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url warn "unsupported content type" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="response content-type is not HTML" candidates=[] preview=0
+final url=https://publisher.example/offers outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="response content-type is not HTML" candidates=[]
+== empty page
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract warn "empty or over 98304-byte budget" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="page text is empty or over the 98304-byte budget" candidates=[] preview=0
+final url=https://publisher.example/offers outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="page text is empty or over the 98304-byte budget" candidates=[]
+== over budget
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract warn "empty or over 20-byte budget" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="page text is empty or over the 20-byte budget" candidates=[] preview=0
+final url=https://publisher.example/offers/ outcome=unsupported method="" gate=/ hash= bytes=0 focus="" err="page text is empty or over the 20-byte budget" candidates=[]
+== gate error
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content fail "gate error" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=5884656f bytes=103 focus="" err="gate down" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=extraction_failed method="" gate=/ hash=5884656f bytes=103 focus="" err="gate down" candidates=[]
+== gate blocks
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content fail "blocked · jev · unrelated · 10%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=irrelevant method="" gate=jev/unrelated hash=5884656f bytes=103 focus="" err="" candidates=[]
+== no extractor
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize warn "Claude key unset" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=extraction_unavailable method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[]
+== no gate
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "1 candidate(s)" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books]
+== model error
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize fail "extraction error" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="model down" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="model down" candidates=[]
+== invalid reply
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize fail "extraction error" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="invalid structured offer list" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="invalid structured offer list" candidates=[]
+== no offers
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize warn "0 candidates" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=no_candidates method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[]
+== one offer
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "1 candidate(s)" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books]
+== only fabricated
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize fail "extraction error" depth=0 warnings=["Nobody: offer or exact excerpt was not grounded in page text"]
+    url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="offer or exact excerpt was not grounded in page text" candidates=[] preview=103
+final url=https://publisher.example/offers/ outcome=extraction_failed method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="offer or exact excerpt was not grounded in page text" candidates=[]
+== one good one fabricated
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "2 passed · 1 skipped" depth=0 warnings=["Nobody: offer or exact excerpt was not grounded in page text"]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books Nobody/error[]]
+== stale year
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/2021-offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/2021-offers outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/2021-offers outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize warn "1 candidate(s) · stale 2021 source" depth=0 warnings=[]
+    url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books] preview=103
+final url=https://publisher.example/2021-offers outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[stale_year_2021]https://publisher.example/books]
+== focused child
+verify_url running "fetching publisher.example" depth=1 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=1 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="Example Books" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=1 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=1 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="Example Books" err="" candidates=[] preview=103
+verify_content running "running System 1 intent gate" depth=1 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=1 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=1 warnings=[]
+normalize ok "1 candidate(s)" depth=1 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[Example Books/incomplete[year]] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="Example Books" err="" candidates=[Example Books/incomplete[year]]
+== gate bypass
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=/ hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+verify_content ok "human override · gate bypassed" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=pending method="" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[] preview=103
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "1 candidate(s)" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=human_override/override hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books]
+== cached
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "0.1 KB · 5884656f (cached)" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+verify_content ok "cached · unchanged" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+normalize ok "cached · 1 candidate(s)" depth=0 warnings=[]
+    url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books] preview=103
+final url=https://publisher.example/offers/ outcome=candidates_produced method="claude" gate=jev/roundup hash=5884656f bytes=103 focus="" err="" candidates=[Example Books/incomplete[year]https://publisher.example/books]
+== section rejected
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "3.6 KB · b1b2ebc8" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] preview=1000
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] preview=1000
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "2 passed · 2 skipped" depth=0 warnings=["Bad Diner: offer or exact excerpt was not grounded in page text" "section chunk 2/2: offer or exact excerpt was not grounded in page text"]
+    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]] preview=1000
+final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year] Bad Diner/error[]]
+== section call fails
+verify_url running "fetching publisher.example" depth=0 warnings=[]
+verify_url ok "200 OK · publisher.example" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash= bytes=0 focus="" err="" candidates=[] preview=0
+extract running "parsing HTML → cleaned_text" depth=0 warnings=[]
+extract ok "3.6 KB · b1b2ebc8" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=/ hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] preview=1000
+verify_content running "running System 1 intent gate" depth=0 warnings=[]
+verify_content ok "jev · roundup · 90%" depth=0 warnings=[]
+    url=https://publisher.example/offers outcome=pending method="" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[] preview=1000
+normalize running "Claude normalizing offers" depth=0 warnings=[]
+normalize ok "1 passed · 1 skipped" depth=0 warnings=["section chunk 2/2: model down"]
+    url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]] preview=1000
+final url=https://publisher.example/offers outcome=candidates_produced method="claude" gate=jev/roundup hash=b1b2ebc8 bytes=3701 focus="" err="" candidates=[Example Books/incomplete[year]]

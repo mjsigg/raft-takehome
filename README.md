@@ -14,7 +14,7 @@ Only Docker is needed.
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. If a port is taken: `APP_PORT=8081 POSTGRES_PORT=5433 docker compose up --build`.
+Open **http://localhost:8080**. The app uses port 8080, and its database is published on 5433 for local tools. If either is taken: `APP_PORT=8081 POSTGRES_PORT=5434 docker compose up --build`.
 
 An empty database is loaded with starter data, so the map, deal list, and trip planner work with no API keys.
 
@@ -218,7 +218,19 @@ More detail: [architecture and decisions](playbook/architecture/decisions.md). T
 
 ### Hosted demo (optional)
 
-The `gcp.yaml` overlay runs on Cloud Run with Cloud SQL in `password` mode, limited to one instance. Any link and password are shared separately and are not stored in this repository.
+Docker Compose is the main way to run the app. For a short demo with a few testers, the same container also runs on Google Cloud with the [gcp.yaml](config/gcp.yaml) overlay. Any link and password are shared separately and are not stored in this repository.
+
+| Choice | Why | What it costs |
+| :--- | :--- | :--- |
+| Cloud Run | Runs the same Dockerfile with HTTPS and no server to manage | A request after an idle period can be slower while an instance starts |
+| One instance at most | Source-check state assumes one app instance: startup marks unfinished checks as interrupted | Limited capacity. At most five source checks run at once, shared by all testers. |
+| Cloud SQL for PostgreSQL | The same database engine as local; added data survives redeploys. Chosen over free tiers that suspend, so the demo stays up. | Charges while it runs, even when idle. Removing the app does not stop it. |
+| Secret Manager plus Bitwarden | Google holds the Bitwarden access token and the demo password; the app reads its other secrets from Bitwarden, as in local development | Startup depends on two secret services, and that token reaches every secret it was granted |
+| One shared login | Testers can use every feature without an account system, while strangers cannot spend AI budget or change data | Cannot tell testers apart or remove one person's access. There is no lockout. |
+| Reachable by link, with the login on every request | Testers need no Google account | The app's own login is the only barrier |
+| Manual deploy from a clean clone | Simple for a short demo, and local files stay out of the upload | No deploy pipeline or infrastructure as code |
+
+Setup and redeploy steps are in the [hosting notes](playbook/ops/gcp-hosting.md).
 
 ---
 

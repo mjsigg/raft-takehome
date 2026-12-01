@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: raft
       POSTGRES_DB: raft
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      # Published for local tools only; the app connects inside Docker. The default avoids
+      # 5432, which a PostgreSQL installed on this computer often holds.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

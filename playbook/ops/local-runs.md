@@ -17,7 +17,7 @@ Docker Compose is the path RAFT asked for. Hosting is separate: [gcp-hosting.md]
 | Stop and keep data | `make down` |
 | Logs | `make logs` |
 
-- Ports: `APP_PORT` and `POSTGRES_PORT`. `make` defaults to 8080 and 5433; plain Compose to 8080 and 5432.
+- Ports: `APP_PORT` and `POSTGRES_PORT`. `make` and plain Compose both default to 8080 and 5433.
 - `make` sets `APP_USERNAME` from the computer account (recorded on overrides). Plain Compose uses `local-reviewer`.
 - Without keys the page check is keyword-based and no offers are extracted.
 - Migrations run at startup. The container uses its own Postgres; a bws token is not passed in, so local runs never touch Cloud SQL.

@@ -14,6 +14,7 @@ Format:
 
 ## Active Footguns
 
+- **Plain `docker compose up` in this working folder rebuilds the everyday stack.** The project name comes from the folder, so it reuses that stack's data. For a check, clone into a differently named folder or pass `-p`. Two stacks also cannot share the default ports (8080, 5433).
 - **A scanned shop's offer can save with no map pin.** Symptom: promoted local offer has no location. Cause: coordinates need the offer's business name to equal the scanned shop's name, and extraction may use the page headline (Super Cobra, 2026-12-01). Workaround: correct the name on the card before promoting. Resolution: offer the scanned name on the card.
 - **`make up-ai` can fail once with `dial unix docker.raw.sock: connect: connection refused`.** Seen twice on 2026-12-01 while rebuilding a running throwaway stack; the app container was left down, other stacks stayed up. Workaround: run it again, then check `/api/health`. Resolution: cause unknown.
 - **Local Python `urllib` fails on most public sites here** (265 of 274 URL errors, cause not checked). A script that swallows errors then reports no matches. Workaround: fetch with `curl` and count failures.

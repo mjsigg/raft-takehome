@@ -26,13 +26,18 @@ func beginSourceCheck(ctx context.Context, pool *pgxpool.Pool, target *url.URL, 
 		return "", err
 	}
 	var id string
+	var state RunState
 	err = tx.QueryRow(ctx, `
-		SELECT id::text FROM source_documents
+		SELECT id::text, run_state FROM source_documents
 		WHERE canonical_url = $1 OR $1 = ANY(submitted_urls)
 		ORDER BY last_checked_at DESC, canonical_url
-		LIMIT 1`, target.String()).Scan(&id)
+		LIMIT 1`, target.String()).Scan(&id, &state)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
+	}
+	// The registry lock is held, so two requests cannot both see an idle page.
+	if err == nil && state == RunRunning {
+		return "", ErrCheckInProgress
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `
@@ -74,10 +79,22 @@ type sourceHop struct {
 	merchant string
 }
 
+// parentHops returns unique, public depth-1 links for a source document in priority order:
+// first merchant-scoped links on grounded candidates, then event-scoped (Veterans Day) links
+// discovered in the page's blocks.
+func parentHops(parent SourceDocument) []sourceHop {
+	seen := map[string]bool{}
+	if parent.CanonicalURL != "" {
+		seen[parent.CanonicalURL] = true
+	}
+	links := candidateLinks(parent.Candidates, seen)
+	links = append(links, eventLinks(parent.Blocks, seen)...)
+	return links
+}
+
 // candidateLinks returns the unique, public depth-1 links on grounded candidates in page order.
-func candidateLinks(parentURL string, candidates []SourceCandidate) []sourceHop {
+func candidateLinks(candidates []SourceCandidate, seen map[string]bool) []sourceHop {
 	var links []sourceHop
-	seen := map[string]bool{parentURL: true}
 	for _, c := range candidates {
 		if c.State == CandidateError || c.DetailURL == "" {
 			continue
@@ -90,6 +107,72 @@ func candidateLinks(parentURL string, candidates []SourceCandidate) []sourceHop 
 		links = append(links, sourceHop{target: parsed, merchant: c.Listing.ObservedMerchant})
 	}
 	return links
+}
+
+// eventLinks returns unique, public depth-1 links from page blocks that point to another
+// Veterans Day deals/discounts page (e.g. a stub article linking to a full roundup).
+// These run unscoped to a single merchant (merchant == "") and remain bounded by depth=1.
+func eventLinks(blocks []Block, seen map[string]bool) []sourceHop {
+	var links []sourceHop
+	for _, b := range blocks {
+		if len(b.Links) == 0 {
+			continue
+		}
+		blockLower := strings.ToLower(b.Text)
+		for _, l := range b.Links {
+			parsed, err := ParsePublicSourceURL(l.Href)
+			if err != nil || seen[parsed.String()] {
+				continue
+			}
+			if isShareOrNavLink(parsed) {
+				continue
+			}
+			if !isVeteransDayLink(parsed, l.Text, blockLower) {
+				continue
+			}
+			seen[parsed.String()] = true
+			links = append(links, sourceHop{target: parsed, merchant: ""})
+		}
+	}
+	return links
+}
+
+func isShareOrNavLink(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	path := strings.ToLower(u.Path)
+	for _, noise := range []string{"/sharer", "/share", "/submit", "/intent/", "/pin/create", "/author/", "/category/", "/tag/", "/tags/"} {
+		if strings.Contains(path, noise) {
+			return true
+		}
+	}
+	switch host {
+	case "facebook.com", "www.facebook.com", "twitter.com", "www.twitter.com", "x.com", "www.x.com",
+		"reddit.com", "www.reddit.com", "linkedin.com", "www.linkedin.com",
+		"pinterest.com", "www.pinterest.com", "tumblr.com", "www.tumblr.com", "vk.com", "www.vk.com":
+		if strings.Contains(path, "share") || strings.Contains(path, "intent") || strings.Contains(path, "submit") {
+			return true
+		}
+	}
+	return false
+}
+
+func isVeteransDayLink(u *url.URL, anchorText, blockText string) bool {
+	// Match URL path only (never query params, where share buttons embed page titles).
+	path := strings.ToLower(u.Path)
+	anchor := strings.ToLower(anchorText)
+	for _, kw := range []string{"veterans-day", "veterans_day", "veteransday"} {
+		if strings.Contains(path, kw) {
+			return true
+		}
+	}
+	if strings.Contains(anchor, "veterans day") || strings.Contains(anchor, "veterans-day") {
+		return true
+	}
+	if strings.Contains(blockText, "veterans day") &&
+		(strings.Contains(path, "discount") || strings.Contains(path, "deal") || strings.Contains(path, "free") || strings.Contains(path, "military")) {
+		return true
+	}
+	return false
 }
 
 type linkStatus struct {
@@ -134,8 +217,8 @@ func loadLinkStatuses(ctx context.Context, pool *pgxpool.Pool, links []sourceHop
 	return statuses, rows.Err()
 }
 
-func sourceLinkStats(ctx context.Context, pool *pgxpool.Pool, candidates []SourceCandidate) (LinkStats, error) {
-	links := candidateLinks("", candidates)
+func sourceLinkStats(ctx context.Context, pool *pgxpool.Pool, parent SourceDocument) (LinkStats, error) {
+	links := parentHops(parent)
 	statuses, err := loadLinkStatuses(ctx, pool, links)
 	if err != nil {
 		return LinkStats{}, err
@@ -157,7 +240,7 @@ func sourceLinkStats(ctx context.Context, pool *pgxpool.Pool, candidates []Sourc
 // nextSourceHops picks the next links with no finished check. Links whose first run was
 // interrupted are eligible again; links that failed are left for an explicit re-check.
 func nextSourceHops(ctx context.Context, pool *pgxpool.Pool, parent SourceDocument, limit int) ([]sourceHop, error) {
-	links := candidateLinks(parent.CanonicalURL, parent.Candidates)
+	links := parentHops(parent)
 	statuses, err := loadLinkStatuses(ctx, pool, links)
 	if err != nil {
 		return nil, err
@@ -175,3 +258,6 @@ func nextSourceHops(ctx context.Context, pool *pgxpool.Pool, parent SourceDocume
 	}
 	return hops, nil
 }
+
+// ErrCheckInProgress means this page already has a check running.
+var ErrCheckInProgress = errors.New("this URL is already being checked")

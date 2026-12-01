@@ -370,6 +370,18 @@ func savePromotedDeal(ctx context.Context, pool *pgxpool.Pool, doc SourceDocumen
 		return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal upsert listing: %w", err)
 	}
 	bundle.Listing.ID = listingID
+	if bundle.Location == nil {
+		shop, err := scannedShopLocation(ctx, tx, bundle.SourceDocumentID, bundle.Business)
+		if err != nil {
+			return PromotedDeal{}, err
+		}
+		if shop != nil {
+			if err := saveShopLocation(ctx, tx, shop); err != nil {
+				return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal shop location: %w", err)
+			}
+			bundle.Location = shop
+		}
+	}
 	bundle.Evidence.DealListingID = listingID
 	if _, err := tx.Exec(ctx, `UPDATE deal_listings SET human_override = $2 WHERE id = $1::uuid`, listingID, bundle.Listing.HumanOverride); err != nil {
 		return PromotedDeal{}, fmt.Errorf("ingest.savePromotedDeal human override: %w", err)

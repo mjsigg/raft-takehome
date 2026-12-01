@@ -21,3 +21,6 @@ coverage.out
 frontend/node_modules/
 frontend/dist/
 npm-debug.log*
+
+# Local assistant settings
+.claude/

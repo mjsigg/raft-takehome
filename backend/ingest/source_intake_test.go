@@ -82,7 +82,7 @@ func TestSourcePageChecks(t *testing.T) {
 	}{
 		{"roundup with ambiguous participating locations", cafePage, string(modelExample), "text/html", 200, 1, SourceCandidates},
 		{"table on another publisher, dates and scope unknown", shopPage, shopJSON, "text/html; charset=UTF-8", 200, 1, SourceCandidates},
-		{"unsupported media", "", "", "application/pdf", 200, 0, SourceUnsupported},
+		{"unsupported media", "", "", "image/png", 200, 0, SourceUnsupported},
 		{"missing credentials", cafePage, "", "text/html", 200, 0, SourceUnavailable},
 		{"fetch failure", "", "", "text/html", 503, 0, SourceFetchFailed},
 		{"no candidates", shopPage, `{"candidates":[]}`, "text/html", 200, 0, SourceNoCandidates},

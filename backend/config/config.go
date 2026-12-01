@@ -46,11 +46,15 @@ const (
 	AccessLocal          Access = "local"           // loopback peers only
 	AccessLocalContainer Access = "local_container" // localhost URL; the host publishes the port on loopback
 	AccessReadOnly       Access = "read_only"       // nobody; for public hosting without authentication
+	AccessPassword       Access = "password"        // anyone with the shared login, which every request needs
 )
+
+// minPasswordBytes keeps a hosted login from being guessable; there is no lockout.
+const minPasswordBytes = 16
 
 func ParseAccess(raw string) (Access, error) {
 	switch a := Access(strings.TrimSpace(raw)); a {
-	case AccessLocal, AccessLocalContainer, AccessReadOnly:
+	case AccessLocal, AccessLocalContainer, AccessReadOnly, AccessPassword:
 		return a, nil
 	default:
 		return "", fmt.Errorf("invalid server.access %q", raw)
@@ -110,7 +114,7 @@ type IngestConfig struct {
 
 	Resolve  ResolveConfig  `yaml:"resolve" json:"resolve"`
 	Fetch    FetchConfig    `yaml:"fetch" json:"fetch"`
-	Overpass OverpassConfig `yaml:"overpass" json:"overpass"`
+	Geoapify GeoapifyConfig `yaml:"geoapify" json:"geoapify"`
 }
 
 // ResolveConfig bounds one "Resolve with AI" request.
@@ -132,11 +136,11 @@ type FetchConfig struct {
 	MaxCaptionBytes              int64 `yaml:"max_caption_bytes" json:"max_caption_bytes"`
 }
 
-// OverpassConfig lists OpenStreetMap endpoints in fallback order and bounds each attempt.
-type OverpassConfig struct {
-	BaseURLs         []string `yaml:"base_urls" json:"base_urls"`
-	TimeoutSeconds   int      `yaml:"timeout_seconds" json:"timeout_seconds"`
-	MaxResponseBytes int64    `yaml:"max_response_bytes" json:"max_response_bytes"`
+// GeoapifyConfig reaches Geoapify, used for trip locations and shop scans when GEOAPIFY_KEY
+// is set.
+type GeoapifyConfig struct {
+	BaseURL        string `yaml:"base_url" json:"base_url"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
 }
 
 type AppConfig struct {
@@ -152,9 +156,19 @@ type AppConfig struct {
 // Secrets holds sensitive runtime credentials loaded exclusively from environment variables.
 // json:"-" ensures credentials never serialize into API responses.
 type Secrets struct {
+	// Login is set only for password access.
+	Login           Login  `json:"-"`
 	DatabaseURL     string `json:"-"`
 	TypesafeAPIKey  string `json:"-"`
 	AnthropicAPIKey string `json:"-"`
+	YouTubeAPIKey   string `json:"-"`
+	GeoapifyAPIKey  string `json:"-"`
+}
+
+// Login is the shared account for password access.
+type Login struct {
+	Username string `json:"-"`
+	Password string `json:"-"`
 }
 
 // Load parses config/app.yaml, applies an optional overlay file, and reads secrets from the environment as a fail-fast
@@ -298,8 +312,7 @@ func Load(path, overlayPath string) (Config, error) {
 		"fetch.max_header_bytes":                fetch.MaxHeaderBytes,
 		"fetch.max_page_bytes":                  fetch.MaxPageBytes,
 		"fetch.max_caption_bytes":               fetch.MaxCaptionBytes,
-		"overpass.timeout_seconds":              int64(cfg.Ingest.Overpass.TimeoutSeconds),
-		"overpass.max_response_bytes":           cfg.Ingest.Overpass.MaxResponseBytes,
+		"geoapify.timeout_seconds":              int64(cfg.Ingest.Geoapify.TimeoutSeconds),
 	} {
 		if value < 1 {
 			return Config{}, fmt.Errorf("config.Load: ingest.%s must be >= 1, got %d", name, value)
@@ -313,13 +326,8 @@ func Load(path, overlayPath string) (Config, error) {
 			return Config{}, fmt.Errorf("config.Load: ingest.fetch phase timeouts must not exceed ingest.fetch.timeout_seconds (%d)", fetch.TimeoutSeconds)
 		}
 	}
-	if len(cfg.Ingest.Overpass.BaseURLs) == 0 {
-		return Config{}, fmt.Errorf("config.Load: ingest.overpass.base_urls must list at least one endpoint")
-	}
-	for _, raw := range cfg.Ingest.Overpass.BaseURLs {
-		if u, err := url.ParseRequestURI(raw); err != nil || u.Host == "" || u.Scheme != "https" {
-			return Config{}, fmt.Errorf("config.Load: ingest.overpass.base_urls has an invalid HTTPS URL %q", raw)
-		}
+	if u, err := url.ParseRequestURI(cfg.Ingest.Geoapify.BaseURL); err != nil || u.Host == "" || u.Scheme != "https" {
+		return Config{}, fmt.Errorf("config.Load: ingest.geoapify.base_url has an invalid HTTPS URL %q", cfg.Ingest.Geoapify.BaseURL)
 	}
 
 	// App preflight checks.
@@ -332,6 +340,14 @@ func Load(path, overlayPath string) (Config, error) {
 	}
 	if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
 		return Config{}, fmt.Errorf("config.Load: invalid app.timezone %q: %w", cfg.App.Timezone, err)
+	}
+	// SEED_ON_STARTUP replaces app.seed_on_startup when set.
+	if raw := strings.TrimSpace(os.Getenv("SEED_ON_STARTUP")); raw != "" {
+		seed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config.Load: invalid SEED_ON_STARTUP %q: %w", raw, err)
+		}
+		cfg.App.SeedOnStartup = seed
 	}
 	if cfg.App.SeedOnStartup && strings.TrimSpace(cfg.App.SeedPath) == "" {
 		return Config{}, fmt.Errorf("config.Load: app.seed_path is required when app.seed_on_startup is true")
@@ -353,6 +369,15 @@ func Load(path, overlayPath string) (Config, error) {
 		DatabaseURL:     dbURL,
 		TypesafeAPIKey:  strings.TrimSpace(os.Getenv("TYPESAFE_API_KEY")),
 		AnthropicAPIKey: strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
+		YouTubeAPIKey:   strings.TrimSpace(os.Getenv("YOUTUBE_API_KEY")),
+		GeoapifyAPIKey:  strings.TrimSpace(os.Getenv("GEOAPIFY_KEY")),
+	}
+	if cfg.Server.Access == AccessPassword {
+		login := Login{Username: strings.TrimSpace(os.Getenv("APP_LOGIN_USER")), Password: os.Getenv("APP_LOGIN_PASSWORD")}
+		if login.Username == "" || strings.Contains(login.Username, ":") || len(login.Password) < minPasswordBytes {
+			return Config{}, fmt.Errorf("config.Load: password access needs APP_LOGIN_USER (no colon) and APP_LOGIN_PASSWORD of at least %d bytes", minPasswordBytes)
+		}
+		cfg.Secrets.Login = login
 	}
 
 	return cfg, nil

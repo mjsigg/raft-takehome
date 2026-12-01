@@ -19,6 +19,7 @@ type publicSourcePage struct {
 	url  *url.URL
 	body []byte
 	html bool
+	pdf  bool
 }
 
 func ParsePublicSourceURL(raw string) (*url.URL, error) {
@@ -161,7 +162,9 @@ func fetchPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		return page, fmt.Errorf("source returned HTTP %d", resp.StatusCode)
 	}
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if kind != "text/html" && kind != "application/xhtml+xml" {
+	isHTML := kind == "text/html" || kind == "application/xhtml+xml"
+	isPDF := kind == "application/pdf"
+	if !isHTML && !isPDF {
 		return page, nil
 	}
 	if resp.ContentLength > maxBytes {
@@ -174,6 +177,7 @@ func fetchPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	if int64(len(page.body)) > maxBytes {
 		return page, errors.New("source page exceeds size limit")
 	}
-	page.html = true
+	page.html = isHTML
+	page.pdf = isPDF
 	return page, nil
 }

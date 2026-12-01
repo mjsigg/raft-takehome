@@ -27,8 +27,12 @@ services:
       APP_CONFIG_PATH: "../config/app.yaml"
       APP_CONFIG_OVERLAY: "../config/compose.yaml"
       APP_USERNAME: "${APP_USERNAME:-}"
+      # Starter data loads only into a database with no businesses. Set to false to start empty.
+      SEED_ON_STARTUP: "${SEED_ON_STARTUP:-true}"
       TYPESAFE_API_KEY: "${TYPESAFE_API_KEY:-}"
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      YOUTUBE_API_KEY: "${YOUTUBE_API_KEY:-}"
+      GEOAPIFY_KEY: "${GEOAPIFY_KEY:-}"
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
 

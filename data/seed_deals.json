@@ -1,25 +1,13 @@
 {
+  "about": "2026 starter data. Each quote was found word for word on its source page on 2026-12-01, by a script, with summaries written by an AI assistant. No person has confirmed the offers with the businesses. Locations are map lookups and do not show that a place honors an offer. 2021 listings are history from a 2021 article.",
+  "checked_on": "2026-12-01",
   "businesses": [
     {
-      "id": "starbucks",
-      "name": "Starbucks",
-      "scope": "national_franchise",
-      "category": "food_drink",
-      "website_url": "https://www.starbucks.com/"
-    },
-    {
-      "id": "golden-corral",
-      "name": "Golden Corral",
-      "scope": "national_franchise",
-      "category": "food_drink",
-      "website_url": "https://www.goldencorral.com/"
-    },
-    {
-      "id": "great-clips",
-      "name": "Great Clips",
-      "scope": "national_franchise",
-      "category": "service",
-      "website_url": "https://www.greatclips.com/"
+      "id": "the-alamo",
+      "name": "The Alamo",
+      "scope": "local",
+      "category": "attraction",
+      "website_url": "https://www.thealamo.org/"
     },
     {
       "id": "san-antonio-zoo",
@@ -29,380 +17,471 @@
       "website_url": "https://sazoo.org/"
     },
     {
-      "id": "alamo-exhibit",
-      "name": "Alamo Exhibit",
+      "id": "mcnay-art-museum",
+      "name": "McNay Art Museum",
       "scope": "local",
       "category": "attraction",
-      "website_url": "https://www.thealamo.org/"
+      "website_url": "https://www.mcnayart.org/"
     },
     {
-      "id": "six-flags-fiesta-texas",
-      "name": "Six Flags Fiesta Texas",
+      "id": "virginia-zoo",
+      "name": "Virginia Zoo",
       "scope": "local",
       "category": "attraction",
-      "website_url": "https://www.sixflags.com/fiestatexas/"
+      "website_url": "https://virginiazoo.org/"
     },
     {
-      "id": "uss-midway-museum",
-      "name": "USS Midway Museum",
-      "scope": "local",
-      "category": "attraction",
-      "website_url": "https://www.midway.org/"
+      "id": "applebees",
+      "name": "Applebee's",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.applebees.com/"
     },
     {
-      "id": "nauticus-wisconsin",
-      "name": "Nauticus & Battleship Wisconsin",
-      "scope": "local",
+      "id": "chilis",
+      "name": "Chili's",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.chilis.com/"
+    },
+    {
+      "id": "dennys",
+      "name": "Denny's",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.dennys.com/"
+    },
+    {
+      "id": "golden-corral",
+      "name": "Golden Corral",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.goldencorral.com/"
+    },
+    {
+      "id": "red-lobster",
+      "name": "Red Lobster",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.redlobster.com/"
+    },
+    {
+      "id": "starbucks",
+      "name": "Starbucks",
+      "scope": "national_franchise",
+      "category": "food_drink",
+      "website_url": "https://www.starbucks.com/"
+    },
+    {
+      "id": "great-clips",
+      "name": "Great Clips",
+      "scope": "national_franchise",
+      "category": "service",
+      "website_url": "https://www.greatclips.com/"
+    },
+    {
+      "id": "national-park-service",
+      "name": "National Park Service",
+      "scope": "national_franchise",
       "category": "attraction",
-      "website_url": "https://nauticus.org/"
+      "website_url": "https://www.nps.gov/"
     }
   ],
   "locations": [
     {
-      "business_id": "starbucks",
-      "metro": "san-antonio",
-      "address": "110 E Houston St",
-      "city": "San Antonio",
-      "state": "TX",
-      "lat": 29.4267,
-      "lon": -98.4911,
-      "phone": "210-555-0101"
-    },
-    {
-      "business_id": "golden-corral",
-      "metro": "san-antonio",
-      "address": "9111 N Loop 1604 W",
-      "city": "San Antonio",
-      "state": "TX",
-      "lat": 29.5561,
-      "lon": -98.6634,
-      "phone": "210-555-0102"
-    },
-    {
-      "business_id": "great-clips",
-      "metro": "san-antonio",
-      "address": "255 E Basse Rd",
-      "city": "San Antonio",
-      "state": "TX",
-      "lat": 29.4975,
-      "lon": -98.4812,
-      "phone": "210-555-0103"
-    },
-    {
-      "business_id": "san-antonio-zoo",
-      "metro": "san-antonio",
-      "address": "3903 N St Mary's St",
-      "city": "San Antonio",
-      "state": "TX",
-      "lat": 29.4637,
-      "lon": -98.4735,
-      "phone": "210-734-7184"
-    },
-    {
-      "business_id": "alamo-exhibit",
+      "business_id": "the-alamo",
       "metro": "san-antonio",
       "address": "300 Alamo Plaza",
       "city": "San Antonio",
       "state": "TX",
-      "lat": 29.4258,
-      "lon": -98.4852,
-      "phone": "210-225-1391"
+      "lat": 29.42584,
+      "lon": -98.48682,
+      "phone": ""
     },
     {
-      "business_id": "six-flags-fiesta-texas",
+      "business_id": "san-antonio-zoo",
       "metro": "san-antonio",
-      "address": "17000 Interstate 10 W",
+      "address": "3903 North Saint Mary's Street",
       "city": "San Antonio",
       "state": "TX",
-      "lat": 29.5999,
-      "lon": -98.6097,
-      "phone": "210-697-5050"
+      "lat": 29.46379,
+      "lon": -98.47242,
+      "phone": ""
     },
     {
-      "business_id": "starbucks",
-      "metro": "san-diego",
-      "address": "401 W Broadway",
-      "city": "San Diego",
-      "state": "CA",
-      "lat": 32.7157,
-      "lon": -117.1665,
-      "phone": "619-555-0110"
+      "business_id": "mcnay-art-museum",
+      "metro": "san-antonio",
+      "address": "6000 North New Braunfels Avenue",
+      "city": "San Antonio",
+      "state": "TX",
+      "lat": 29.48534,
+      "lon": -98.45704,
+      "phone": ""
     },
     {
-      "business_id": "uss-midway-museum",
-      "metro": "san-diego",
-      "address": "910 N Harbor Dr",
-      "city": "San Diego",
-      "state": "CA",
-      "lat": 32.7137,
-      "lon": -117.1751,
-      "phone": "619-544-9600"
-    },
-    {
-      "business_id": "starbucks",
+      "business_id": "virginia-zoo",
       "metro": "norfolk",
-      "address": "201 E Main St",
+      "address": "3500 Granby Street",
       "city": "Norfolk",
       "state": "VA",
-      "lat": 36.8468,
-      "lon": -76.2906,
-      "phone": "757-555-0120"
-    },
-    {
-      "business_id": "nauticus-wisconsin",
-      "metro": "norfolk",
-      "address": "1 Waterside Dr",
-      "city": "Norfolk",
-      "state": "VA",
-      "lat": 36.8477,
-      "lon": -76.2951,
-      "phone": "757-664-1000"
+      "lat": 36.87814,
+      "lon": -76.2767,
+      "phone": ""
     }
   ],
   "listings": [
     {
-      "business_id": "starbucks",
-      "year": 2023,
-      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
-      "time_window": "morning",
-      "fulfillment": "in_person",
-      "id_required": "none_stated",
-      "hours_note": "Nov 11, all day at participating cafes",
-      "status": "active"
-    },
-    {
-      "business_id": "starbucks",
-      "year": 2024,
-      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
-      "time_window": "morning",
-      "fulfillment": "in_person",
-      "id_required": "none_stated",
-      "hours_note": "Nov 11, all day at participating cafes",
-      "status": "active"
-    },
-    {
-      "business_id": "starbucks",
-      "year": 2025,
-      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, service members, and military spouses",
-      "time_window": "morning",
-      "fulfillment": "in_person",
-      "id_required": "none_stated",
-      "hours_note": "Nov 11, all day at participating cafes",
-      "status": "active"
-    },
-    {
-      "business_id": "starbucks",
+      "business_id": "the-alamo",
       "year": 2026,
-      "offer_summary": "Free tall (12-oz) hot or iced brewed coffee for veterans, military service members, and spouses",
-      "time_window": "morning",
+      "offer_summary": "Free Alamo Exhibit admission for veterans, active-duty, reserve and guard members, plus one guest",
+      "time_window": "unknown",
       "fulfillment": "in_person",
       "id_required": "none_stated",
-      "hours_note": "Nov 11, 2026 at participating locations",
-      "status": "active"
-    },
-    {
-      "business_id": "golden-corral",
-      "year": 2024,
-      "offer_summary": "Free buffet dinner for veterans and active-duty military at Military Appreciation Night",
-      "time_window": "evening",
-      "fulfillment": "in_person",
-      "id_required": "any_proof",
-      "hours_note": "5:00 PM - close, dine-in only",
-      "status": "active"
-    },
-    {
-      "business_id": "golden-corral",
-      "year": 2025,
-      "offer_summary": "Free buffet dinner for veterans and active-duty military at Military Appreciation Night",
-      "time_window": "evening",
-      "fulfillment": "in_person",
-      "id_required": "any_proof",
-      "hours_note": "5:00 PM - close, dine-in only",
-      "status": "active"
-    },
-    {
-      "business_id": "golden-corral",
-      "year": 2026,
-      "offer_summary": "Free buffet for veterans at Annual Military Appreciation Night (dine-in only)",
-      "time_window": "evening",
-      "fulfillment": "in_person",
-      "id_required": "any_proof",
-      "hours_note": "Nov 11, 2026, 4:00 PM - close",
-      "status": "active"
-    },
-    {
-      "business_id": "great-clips",
-      "year": 2024,
-      "offer_summary": "Free haircut or free haircut card for veterans and active-duty military",
-      "time_window": "midday",
-      "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, salon hours",
-      "status": "active"
-    },
-    {
-      "business_id": "great-clips",
-      "year": 2025,
-      "offer_summary": "Free haircut or free haircut card for veterans and active-duty military",
-      "time_window": "midday",
-      "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, salon hours",
-      "status": "active"
-    },
-    {
-      "business_id": "great-clips",
-      "year": 2026,
-      "offer_summary": "Free haircut for veterans and active-duty military (or card redeemable through Dec 5)",
-      "time_window": "midday",
-      "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 2026",
-      "status": "active"
-    },
-    {
-      "business_id": "san-antonio-zoo",
-      "year": 2025,
-      "offer_summary": "Free admission for veterans and active-duty military during November Military Appreciation Month",
-      "time_window": "all_day",
-      "fulfillment": "in_person",
-      "id_required": "any_proof",
-      "hours_note": "All of November, 9:00 AM - 5:00 PM",
+      "hours_note": "Nov 11, 9 a.m. to 4 p.m.",
       "status": "active"
     },
     {
       "business_id": "san-antonio-zoo",
       "year": 2026,
-      "offer_summary": "Free standard admission for veterans and active-duty military; 50% off up to 4 guests",
-      "time_window": "all_day",
+      "offer_summary": "Free admission in November 2026 for active-duty, retired and veteran military, National Guard and reserves; 50% off for up to four immediate family members. Buy tickets online first.",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "military_id",
+      "hours_note": "November 2026, during zoo operating hours",
+      "status": "active"
+    },
+    {
+      "business_id": "mcnay-art-museum",
+      "year": 2026,
+      "offer_summary": "Free admission for veterans and active-duty military, up to five adult family members and accompanying children",
+      "time_window": "unknown",
       "fulfillment": "in_person",
       "id_required": "any_proof",
-      "hours_note": "November 2026",
-      "status": "unverified"
-    },
-    {
-      "business_id": "alamo-exhibit",
-      "year": 2025,
-      "offer_summary": "Free admission to the Alamo Exhibit at Ralston Family Collections Center for veterans",
-      "time_window": "all_day",
-      "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 9:00 AM - 5:00 PM",
+      "hours_note": "Nov 11, 10 a.m. to 6 p.m.",
       "status": "active"
     },
     {
-      "business_id": "alamo-exhibit",
+      "business_id": "virginia-zoo",
       "year": 2026,
-      "offer_summary": "Complimentary admission to the Alamo Exhibit for veterans and active-duty military",
-      "time_window": "all_day",
+      "offer_summary": "Free Virginia Zoo Express train ride for veterans",
+      "time_window": "unknown",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 2026, 9:00 AM - 5:00 PM",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 9:30 a.m. to 4 p.m.",
       "status": "active"
     },
     {
-      "business_id": "six-flags-fiesta-texas",
+      "business_id": "applebees",
       "year": 2026,
-      "offer_summary": "Free single-day admission for active-duty military and veterans on Military Appreciation Weekend",
-      "time_window": "all_day",
+      "offer_summary": "Free dine-in entrée from a special Veterans Day menu for veterans and active duty",
+      "time_window": "unknown",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Veterans Day weekend 2026",
-      "status": "unverified"
-    },
-    {
-      "business_id": "uss-midway-museum",
-      "year": 2024,
-      "offer_summary": "Free admission for veterans and active-duty service members with valid military ID",
-      "time_window": "all_day",
-      "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "id_required": "any_proof",
+      "hours_note": "Nov 11",
       "status": "active"
     },
     {
-      "business_id": "uss-midway-museum",
-      "year": 2025,
-      "offer_summary": "Free admission for veterans and active-duty service members with valid military ID",
-      "time_window": "all_day",
+      "business_id": "applebees",
+      "year": 2021,
+      "offer_summary": "Free meal from a special menu for veterans and active-duty military dining in",
+      "time_window": "unknown",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
       "status": "active"
     },
     {
-      "business_id": "uss-midway-museum",
+      "business_id": "chilis",
       "year": 2026,
-      "offer_summary": "Free admission for veterans and active-duty military on Veterans Day",
-      "time_window": "all_day",
+      "offer_summary": "Free entrée from a select Veterans Day menu for veterans and active duty, dine-in at participating locations",
+      "time_window": "unknown",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 2026, 10:00 AM - 5:00 PM",
+      "id_required": "any_proof",
+      "hours_note": "Nov 11",
       "status": "active"
     },
     {
-      "business_id": "nauticus-wisconsin",
-      "year": 2025,
-      "offer_summary": "Free general admission for veterans and active-duty military aboard Battleship Wisconsin",
-      "time_window": "all_day",
+      "business_id": "chilis",
+      "year": 2021,
+      "offer_summary": "Free meal from a select menu for veterans and active-duty members, dine-in only",
+      "time_window": "unknown",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 10:00 AM - 5:00 PM",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
       "status": "active"
     },
     {
-      "business_id": "nauticus-wisconsin",
+      "business_id": "dennys",
       "year": 2026,
-      "offer_summary": "Free general admission for veterans and active-duty military on Veterans Day",
-      "time_window": "all_day",
+      "offer_summary": "Free Original Grand Slam for veterans and active duty, dine-in only",
+      "time_window": "morning",
       "fulfillment": "in_person",
-      "id_required": "military_id",
-      "hours_note": "Nov 11, 2026, 10:00 AM - 5:00 PM",
+      "id_required": "any_proof",
+      "hours_note": "Nov 11, 5 a.m. to 12 p.m.",
+      "status": "active"
+    },
+    {
+      "business_id": "dennys",
+      "year": 2021,
+      "offer_summary": "Free Build Your Own Grand Slam for veterans and active military, dine-in only",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
+      "status": "active"
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2026,
+      "offer_summary": "Free buffet for veterans at the annual Military Appreciation Night, dine-in only",
+      "time_window": "evening",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11",
+      "status": "active"
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2021,
+      "offer_summary": "Free thank-you meal at Military Appreciation Night, dine-in",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
+      "status": "active"
+    },
+    {
+      "business_id": "red-lobster",
+      "year": 2026,
+      "offer_summary": "Free Shrimp & Chips meal for veterans, active duty and reservists, dine-in only",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "any_proof",
+      "hours_note": "Nov 11",
+      "status": "active"
+    },
+    {
+      "business_id": "red-lobster",
+      "year": 2021,
+      "offer_summary": "Free appetizer or dessert for dine-in veterans, active duty and reservists",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
+      "status": "active"
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2026,
+      "offer_summary": "Free 12-oz hot or iced brewed coffee for veterans, service members and spouses at participating stores",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11",
+      "status": "active"
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2021,
+      "offer_summary": "Free tall hot brewed coffee for those who have served",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
+      "status": "active"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2026,
+      "offer_summary": "Free haircut for veterans and active duty; other customers can request a free haircut card to give a veteran",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11",
+      "status": "active"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2021,
+      "offer_summary": "Free haircut or free haircut card for veterans and active military",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11, 2021",
+      "status": "active"
+    },
+    {
+      "business_id": "national-park-service",
+      "year": 2026,
+      "offer_summary": "Free park entry for all visitors on Nov. 11; military and veterans also qualify for free annual or lifetime passes",
+      "time_window": "unknown",
+      "fulfillment": "in_person",
+      "id_required": "none_stated",
+      "hours_note": "Nov 11",
       "status": "active"
     }
   ],
   "evidence": [
     {
-      "business_id": "starbucks",
-      "year": 2026,
-      "source_type": "military_list",
-      "source_name": "news.va.gov",
-      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
-      "excerpt": "Starbucks: Veterans, service members and spouses receive a free 12-oz hot or iced brewed coffee on Nov. 11, 2026."
-    },
-    {
-      "business_id": "golden-corral",
-      "year": 2026,
-      "source_type": "military_list",
-      "source_name": "news.va.gov",
-      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
-      "excerpt": "Golden Corral: Annual Military Appreciation Night on Nov. 11, 2026, offering Veterans a free buffet; dine-in only."
-    },
-    {
-      "business_id": "alamo-exhibit",
+      "business_id": "the-alamo",
       "year": 2026,
       "source_type": "official_brand",
-      "source_name": "www.thealamo.org",
+      "source_name": "thealamo.org · starter data, text checked 2026-12-01",
       "evidence_url": "https://www.thealamo.org/veterans-day",
-      "excerpt": "Complimentary admission to the Alamo Exhibit for veterans and active-duty military on Veterans Day."
-    }
-  ],
-  "live_updates": [
+      "excerpt": "Veterans and all active-duty, reserve, and guard service members will receive free admission to the Alamo Exhibit at the Ralston Family Collections Center, plus free admission for one guest."
+    },
     {
-      "business_id": "starbucks",
-      "metro": "san-antonio",
-      "update_type": "open",
-      "wait_minutes": 5,
-      "note": "Fast morning line at downtown Houston St location.",
-      "reported_by": "seed_sim"
+      "business_id": "san-antonio-zoo",
+      "year": 2026,
+      "source_type": "official_brand",
+      "source_name": "sazoo.org · starter data, text checked 2026-12-01",
+      "evidence_url": "https://sazoo.org/sitewrench-calendar/san-antonio-zoo/?swwpc_calendar_id=839&swwpc_event_date=2026-11-01&swwpc_event_id=6132937",
+      "excerpt": "In November 2026, we will honor active duty, retired, and veteran members of the military, National Guard, and reserves with FREE admission to San Antonio Zoo during zoo operating hours."
+    },
+    {
+      "business_id": "san-antonio-zoo",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "San Antonio Zoo: Provides free admission in November 2026 for Veterans and active duty; up to four family members receive 50% off. ID required."
+    },
+    {
+      "business_id": "mcnay-art-museum",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "bluestarfam.org · starter data, text checked 2026-12-01",
+      "evidence_url": "https://bluestarfam.org/resources-perspectives/finance-benefits/veterans-day-deals-discounts-freebies/",
+      "excerpt": "McNay Art Museum (San Antonio): On Nov. 11, from 10 a.m. to 6 p.m., veterans and active-duty military members get free admission for themselves, up to five adult family members and accompanying children with proof of service."
+    },
+    {
+      "business_id": "virginia-zoo",
+      "year": 2026,
+      "source_type": "official_brand",
+      "source_name": "virginiazoo.org · starter data, text checked 2026-12-01",
+      "evidence_url": "https://virginiazoo.org/event/veterans-day/",
+      "excerpt": "To celebrate Veteran’s Day, the Virginia Zoo Express will be offering free train rides to all veterans! This offer is only available to veterans and can be redeemed at the train station on November 11, 2026 only."
+    },
+    {
+      "business_id": "applebees",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Applebee’s: Veterans and active duty receive a free dine‑in entrée from a special Veterans Day menu on Nov. 11, 2026. Proof of service required; beverages and gratuity not included."
+    },
+    {
+      "business_id": "applebees",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Applebee’s — Veterans and active-duty military receive a free meal when dining in from a special menu on November 11."
+    },
+    {
+      "business_id": "chilis",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Chili’s: At participating locations, Veterans and active duty receive a free entrée from a select Veterans Day menu on Nov. 11, 2026; dine‑in only and ID required."
+    },
+    {
+      "business_id": "chilis",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Chili’s — Veterans and active-duty service members get a free meal from a select menu on November 11. Available for dine in only."
+    },
+    {
+      "business_id": "dennys",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Denny’s: Offers Veterans and active duty a free Original Grand Slam on Nov. 11, 2026, 5 a.m. to 12 p.m.; dine‑in only and ID required."
+    },
+    {
+      "business_id": "dennys",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Denny’s — Veterans and active military personnel get a free Build Your Own Grand Slam on November 11, from 5 a.m. to noon. Dine-in only."
     },
     {
       "business_id": "golden-corral",
-      "metro": "san-antonio",
-      "update_type": "wait_time",
-      "wait_minutes": 25,
-      "note": "Evening Military Appreciation buffet line building up.",
-      "reported_by": "seed_sim"
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Golden Corral: Annual Military Appreciation Night on Nov. 11, 2026, offering Veterans a free buffet; dine‑in only."
+    },
+    {
+      "business_id": "golden-corral",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Golden Corral — Golden Corral is hosting their Military Appreciation Night on November 11 from 5pm to close. This includes a free “thank you” meal when dining in."
+    },
+    {
+      "business_id": "red-lobster",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Red Lobster: Veterans, active duty and reservists receive a free Shrimp & Chips meal on Nov. 11, 2026, dine‑in only; ID required."
+    },
+    {
+      "business_id": "red-lobster",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Red Lobster — In honor of Veterans Day, and to thank veterans, active duty military and reservists for their service, Red Lobster® is offering dine-in guests a free appetizer or dessert on Thursday, November 11."
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Starbucks: Veterans, service members and spouses receive a free 12‑oz hot or iced brewed coffee on Nov. 11, 2026, at participating Starbucks stores."
+    },
+    {
+      "business_id": "starbucks",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Starbucks–On Nov. 11, Starbucks is honoring those who have served with a free tall hot brewed coffee"
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "Great Clips: Veterans and active duty receive a free haircut on Nov. 11, 2026; anyone getting a haircut that day can request a free haircut card to give a Veteran."
+    },
+    {
+      "business_id": "great-clips",
+      "year": 2021,
+      "source_type": "local_news",
+      "source_name": "focusdailynews.com · starter data, text checked 2026-12-01",
+      "evidence_url": "https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/",
+      "excerpt": "Great Clips--This year on Veterans Day – Thursday, November 11 – veterans and active military members can visit a U.S. Great Clips salon and receive either a free haircut that day or a free haircut card."
+    },
+    {
+      "business_id": "national-park-service",
+      "year": 2026,
+      "source_type": "military_list",
+      "source_name": "news.va.gov · starter data, text checked 2026-12-01",
+      "evidence_url": "https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/",
+      "excerpt": "National Parks Service: All visitors enjoy free park entry on Nov. 11, 2026; military and Veterans also qualify for free annual/lifetime passes."
     }
-  ]
+  ],
+  "live_updates": []
 }

@@ -3,6 +3,7 @@ package deals
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -43,22 +44,22 @@ type Location struct {
 }
 
 type Listing struct {
-	ID           string        `json:"id"`
-	BusinessID   BusinessID    `json:"business_id"`
-	LocationID   *string       `json:"location_id,omitempty"`
-	Year         Year          `json:"year"`
-	OfferKey     string        `json:"offer_key"` // tells apart a business's offers in one year
-	OfferSummary string        `json:"offer_summary"`
-	TimeWindow   TimeWindow    `json:"time_window"`
-	Fulfillment  Fulfillment   `json:"fulfillment"`
-	IDRequired   IDProof       `json:"id_required"`
+	ID            string        `json:"id"`
+	BusinessID    BusinessID    `json:"business_id"`
+	LocationID    *string       `json:"location_id,omitempty"`
+	Year          Year          `json:"year"`
+	OfferKey      string        `json:"offer_key"` // tells apart a business's offers in one year
+	OfferSummary  string        `json:"offer_summary"`
+	TimeWindow    TimeWindow    `json:"time_window"`
+	Fulfillment   Fulfillment   `json:"fulfillment"`
+	IDRequired    IDProof       `json:"id_required"`
 	HoursNote     string        `json:"hours_note"`
 	Status        ListingStatus `json:"status"`
 	AIVerified    bool          `json:"ai_verified"`
 	HumanVerified bool          `json:"human_verified"`
 	HumanOverride *Override     `json:"human_override,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
 }
 
 type Evidence struct {
@@ -86,25 +87,25 @@ type LiveUpdate struct {
 
 // NavigatorDeal is the deal-centric view for the Live Navigator map and list.
 type NavigatorDeal struct {
-	ListingID    string        `json:"listing_id"`
-	LocationID   string        `json:"location_id"`
-	BusinessID   BusinessID    `json:"business_id"`
-	BusinessName string        `json:"business_name"`
-	Scope        Scope         `json:"scope"`
-	Category     Category      `json:"category"`
-	WebsiteURL   string        `json:"website_url,omitempty"`
-	Socials      Socials       `json:"socials"`
-	Metro        MetroID       `json:"metro"`
-	Address      string        `json:"address"`
-	City         string        `json:"city"`
-	State        string        `json:"state"`
-	Phone        string        `json:"phone,omitempty"`
-	Coords       Coords        `json:"coords"`
-	Year         Year          `json:"year"`
-	OfferSummary string        `json:"offer_summary"`
-	TimeWindow   TimeWindow    `json:"time_window"`
-	Fulfillment  Fulfillment   `json:"fulfillment"`
-	IDRequired   IDProof       `json:"id_required"`
+	ListingID     string        `json:"listing_id"`
+	LocationID    string        `json:"location_id"`
+	BusinessID    BusinessID    `json:"business_id"`
+	BusinessName  string        `json:"business_name"`
+	Scope         Scope         `json:"scope"`
+	Category      Category      `json:"category"`
+	WebsiteURL    string        `json:"website_url,omitempty"`
+	Socials       Socials       `json:"socials"`
+	Metro         MetroID       `json:"metro"`
+	Address       string        `json:"address"`
+	City          string        `json:"city"`
+	State         string        `json:"state"`
+	Phone         string        `json:"phone,omitempty"`
+	Coords        Coords        `json:"coords"`
+	Year          Year          `json:"year"`
+	OfferSummary  string        `json:"offer_summary"`
+	TimeWindow    TimeWindow    `json:"time_window"`
+	Fulfillment   Fulfillment   `json:"fulfillment"`
+	IDRequired    IDProof       `json:"id_required"`
 	HoursNote     string        `json:"hours_note"`
 	Status        ListingStatus `json:"status"`
 	AIVerified    bool          `json:"ai_verified"`
@@ -112,18 +113,9 @@ type NavigatorDeal struct {
 	HumanOverride *Override     `json:"human_override,omitempty"`
 	EvidenceURL   string        `json:"evidence_url,omitempty"`
 	SourceName    string        `json:"source_name,omitempty"`
-}
-
-// PlannerBusiness summarizes a business's multi-year Veterans Day track record in a metro.
-type PlannerBusiness struct {
-	BusinessID     BusinessID `json:"business_id"`
-	BusinessName   string     `json:"business_name"`
-	Scope          Scope      `json:"scope"`
-	Category       Category   `json:"category"`
-	LocationCount  int        `json:"location_count"`
-	YearsActive    int        `json:"years_active"`
-	ActiveYears    []int      `json:"active_years"`
-	LastActiveYear int        `json:"last_active_year"`
+	// RecordedYears are the years, up to this listing's, in which the business has an active listing.
+	RecordedYears   []int           `json:"recorded_years"`
+	HistoryStrength HistoryStrength `json:"history_strength,omitempty"`
 }
 
 // --- Boundary Constructors (Parse, Don't Validate) ---
@@ -154,12 +146,21 @@ func ParseBusiness(in BusinessInput) (Business, error) {
 	if err != nil {
 		return Business{}, err
 	}
+	// The website becomes a link on the page, so only a web address is accepted:
+	// a "javascript:" address would run in the reader's browser.
+	website := strings.TrimSpace(in.WebsiteURL)
+	if website != "" {
+		u, err := url.Parse(website)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return Business{}, fmt.Errorf("%w: website must be an http or https address", ErrInvalidInput)
+		}
+	}
 	return Business{
 		ID:         id,
 		Name:       name,
 		Scope:      scope,
 		Category:   category,
-		WebsiteURL: strings.TrimSpace(in.WebsiteURL),
+		WebsiteURL: website,
 		Socials: Socials{
 			Instagram: strings.TrimSpace(in.Socials.Instagram),
 			Facebook:  strings.TrimSpace(in.Socials.Facebook),
@@ -239,14 +240,14 @@ func ParseOverride(reason, username, problem string, at time.Time) (Override, er
 const MainOffer = "main"
 
 type ListingInput struct {
-	BusinessID   string  `json:"business_id"`
-	LocationID   *string `json:"location_id,omitempty"`
-	Year         int     `json:"year"`
-	OfferKey     string  `json:"offer_key,omitempty"`
-	OfferSummary string  `json:"offer_summary"`
-	TimeWindow   string  `json:"time_window"`
-	Fulfillment  string  `json:"fulfillment"`
-	IDRequired   string  `json:"id_required"`
+	BusinessID    string  `json:"business_id"`
+	LocationID    *string `json:"location_id,omitempty"`
+	Year          int     `json:"year"`
+	OfferKey      string  `json:"offer_key,omitempty"`
+	OfferSummary  string  `json:"offer_summary"`
+	TimeWindow    string  `json:"time_window"`
+	Fulfillment   string  `json:"fulfillment"`
+	IDRequired    string  `json:"id_required"`
 	HoursNote     string  `json:"hours_note"`
 	Status        string  `json:"status"`
 	AIVerified    bool    `json:"ai_verified"`
@@ -291,13 +292,13 @@ func ParseListing(in ListingInput) (Listing, error) {
 		return Listing{}, err
 	}
 	return Listing{
-		BusinessID:   businessID,
-		LocationID:   in.LocationID,
-		Year:         year,
-		OfferKey:     offerKey,
-		OfferSummary: summary,
-		TimeWindow:   timeWindow,
-		Fulfillment:  fulfillment,
+		BusinessID:    businessID,
+		LocationID:    in.LocationID,
+		Year:          year,
+		OfferKey:      offerKey,
+		OfferSummary:  summary,
+		TimeWindow:    timeWindow,
+		Fulfillment:   fulfillment,
 		IDRequired:    idRequired,
 		HoursNote:     strings.TrimSpace(in.HoursNote),
 		Status:        status,

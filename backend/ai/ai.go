@@ -39,10 +39,6 @@ type Grader interface {
 	Grade(ctx context.Context, snap GradeSnapshot) (Judgment, error)
 }
 
-type Planner interface {
-	PlanItinerary(ctx context.Context, req ItineraryRequest, candidates []deals.NavigatorDeal) (Itinerary, error)
-}
-
 // SourceGate is the System 1 fast intent check run before spending a System 2 extraction call.
 type SourceGate interface {
 	CheckSourceRelevance(ctx context.Context, pageURL, pageText string) (SourceGateResult, error)
@@ -166,13 +162,31 @@ type Judgment struct {
 }
 
 type ItineraryRequest struct {
-	Metro          deals.MetroID    `json:"metro"`
-	OnlyConfirmed  bool             `json:"only_confirmed"`
-	ExcludeDD214   bool             `json:"exclude_dd214"`
-	PreferLocal    bool             `json:"prefer_local"`
-	MaxStops       int              `json:"max_stops"`
-	Categories     []deals.Category `json:"categories,omitempty"`
-	ConfidenceGate float64          `json:"confidence_gate"`
+	// ReportFocus is what the report's highlights should be about.
+	ReportFocus ReportFocus `json:"report_focus,omitempty"`
+	// HeldIDs is optional. Empty filters nothing.
+	HeldIDs []deals.IDProof `json:"held_ids,omitempty"`
+	// StartMinute is when the trip begins, in minutes after midnight. Nil means 9:00 AM.
+	StartMinute *int `json:"start_minute,omitempty"`
+	// Weekday is the trip date's day, filled by the server. Nil leaves branch hours unread.
+	Weekday *time.Weekday `json:"-"`
+	// LocationsUnavailable is set by the server to why there are no locations: the search
+	// failed or could not run. The plan is then made without Start, and must not read as if
+	// none was given.
+	LocationsUnavailable string `json:"-"`
+	// Start asks for a plotted route: only stops with a nearby branch, ordered from here.
+	Start *deals.Coords `json:"start,omitempty"`
+	// Branches maps a business name to its branch near Start. The server fills it.
+	Branches map[string]StopPlace `json:"-"`
+	Metro    deals.MetroID        `json:"metro"`
+	// IncludeUnverified also considers offers marked unverified. By default only active offers
+	// are planned. Retracted and conflicting offers are never planned.
+	IncludeUnverified bool             `json:"include_unverified"`
+	ExcludeDD214      bool             `json:"exclude_dd214"`
+	PreferLocal       bool             `json:"prefer_local"`
+	MaxStops          int              `json:"max_stops"`
+	Categories        []deals.Category `json:"categories,omitempty"`
+	ConfidenceGate    float64          `json:"confidence_gate"`
 }
 
 type ItineraryStop struct {
@@ -185,22 +199,73 @@ type ItineraryStop struct {
 	Coords       deals.Coords     `json:"coords"`
 	IDRequired   deals.IDProof    `json:"id_required"`
 	HoursNote    string           `json:"hours_note"`
+	// The business's saved history. See deals.HistoryStrength.
+	RecordedYears   []int                 `json:"recorded_years"`
+	HistoryStrength deals.HistoryStrength `json:"history_strength,omitempty"`
+	// History is the business's saved offers by year. It is nil if it was not loaded.
+	History []deals.PastOffer `json:"history"`
+	// NameMatched marks a branch found by name, not confirmed for this offer.
+	NameMatched bool `json:"name_matched"`
+	// LocationFoundOn is the date a reused location was retrieved from OpenStreetMap.
+	LocationFoundOn string `json:"location_found_on,omitempty"`
+	// Times are estimates in minutes after midnight. TimeNote says what they were checked against.
+	TravelMinutes int    `json:"travel_minutes"`
+	ArriveMinute  int    `json:"arrive_minute"`
+	WaitMinutes   int    `json:"wait_minutes"`
+	BeginMinute   int    `json:"begin_minute"`
+	DwellMinutes  int    `json:"dwell_minutes"`
+	TimeNote      string `json:"time_note"`
+	// The saved deal behind the stop, and the page that states it.
+	ListingID   string `json:"listing_id"`
+	EvidenceURL string `json:"evidence_url"`
+	SourceName  string `json:"source_name"`
+	// OpeningHours is the branch's usual hours as OpenStreetMap lists them. Planning ignores it.
+	OpeningHours string `json:"opening_hours"`
+	// LegMiles is the straight-line distance from the previous stop, or from the start.
+	LegMiles float64 `json:"leg_miles"`
+}
+
+// NearbyMeters is how far from the start a stop can be, about 15 miles.
+const NearbyMeters = 25_000
+
+// StopPlace is where a branch is.
+type StopPlace struct {
+	// FoundOn is the date a saved location was retrieved. It is empty for one just found.
+	FoundOn      string
+	Address      string
+	OpeningHours string
+	Coords       deals.Coords
 }
 
 type Itinerary struct {
-	Metro         deals.MetroID   `json:"metro"`
-	Provider      Provider        `json:"provider"`
-	ModelName     string          `json:"model_name"`
-	Summary       string          `json:"summary"`
-	Stops         []ItineraryStop `json:"stops"`
-	GoogleMapsURL string          `json:"google_maps_url"`
-	GeneratedAt   time.Time       `json:"generated_at"`
+	// The report on how the trip was built. See report.go.
+	Funnel     Funnel      `json:"funnel"`
+	Build      []BuildStep `json:"build"`
+	Checks     []StopCheck `json:"checks"`
+	Highlights Highlights  `json:"highlights"`
+	// LocationCredit is the attribution the location data requires.
+	LocationCredit string `json:"location_credit,omitempty"`
+	// Incomplete says what was tried and failed. The plan was made without it.
+	Incomplete    []string                 `json:"incomplete,omitempty"`
+	TripDate      string                   `json:"trip_date,omitempty"`
+	Factors       []PlanFactor             `json:"factors"`
+	Weather       *deals.HistoricalWeather `json:"weather,omitempty"`
+	Start         *deals.Coords            `json:"start,omitempty"`
+	TotalMiles    float64                  `json:"total_miles"`
+	Metro         deals.MetroID            `json:"metro"`
+	Provider      Provider                 `json:"provider"`
+	ModelName     string                   `json:"model_name"`
+	Summary       string                   `json:"summary"`
+	Stops         []ItineraryStop          `json:"stops"`
+	GoogleMapsURL string                   `json:"google_maps_url"`
+	GeneratedAt   time.Time                `json:"generated_at"`
 }
 
 // Service composes explicit Grader, Planner, SourceGate, and optional source Extractor providers.
 type Service struct {
-	Grader          Grader
-	Planner         Planner
+	Grader Grader
+	// Highlighter chooses a trip report's highlights. It is nil without a Claude key.
+	Highlighter     HighlightChooser
 	SourceGate      SourceGate
 	OfferJudge      OfferJudge // nil without a Jev key
 	Extractor       *ClaudeClient
@@ -219,7 +284,6 @@ func NewService(cfg config.Config) (Service, error) {
 	}
 	svc := Service{
 		Grader:          local,
-		Planner:         local,
 		SourceGate:      local,
 		GraderProvider:  ProviderDeterministic,
 		PlannerProvider: ProviderDeterministic,
@@ -258,7 +322,8 @@ func NewService(cfg config.Config) (Service, error) {
 		if err != nil {
 			return Service{}, err
 		}
-		svc.Planner = claude
+		// Choosing highlights is a small selection, so it uses the faster model.
+		svc.Highlighter = claude.WithModel(cfg.AI.ExtractionModel).ChooseHighlights
 		svc.PlannerProvider = ProviderClaude
 
 		extractionTimeout := time.Duration(cfg.AI.ExtractionTimeoutSeconds) * time.Second
@@ -293,6 +358,17 @@ func BuildGoogleMapsURL(stops []ItineraryStop) string {
 	}
 	coordStr := func(c deals.Coords) string {
 		return fmt.Sprintf("%.5f,%.5f", c.Lat, c.Lon)
+	}
+	// A stop without coordinates would send the driver to 0,0, so it is left off the link.
+	located := make([]ItineraryStop, 0, len(stops))
+	for _, s := range stops {
+		if s.Coords.Lat != 0 || s.Coords.Lon != 0 {
+			located = append(located, s)
+		}
+	}
+	stops = located
+	if len(stops) == 0 {
+		return ""
 	}
 	params := url.Values{}
 	params.Set("api", "1")

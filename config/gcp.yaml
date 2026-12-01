@@ -1,8 +1,9 @@
-# Overlay on app.yaml for Cloud Run. Public visitors can browse but cannot write or spend AI
-# budget until the service has authentication. Run with --max-instances=1: startup marks
-# unfinished source runs as interrupted, which assumes one instance.
+# Overlay on app.yaml for Cloud Run. Every request needs the shared login, from
+# APP_LOGIN_USER and APP_LOGIN_PASSWORD; without both the server does not start. Use
+# `access: read_only` for a browse-only demo with no login. Run with --max-instances=1:
+# startup marks unfinished source runs as interrupted, which assumes one instance.
 server:
-  access: read_only
+  access: password
 database:
-  max_conns: 5
+  max_conns: 10
   min_conns: 0

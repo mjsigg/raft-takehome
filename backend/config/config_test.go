@@ -80,7 +80,7 @@ func TestLoadRejectsInconsistentIngestLimits(t *testing.T) {
 		{"child shorter than one extraction", `(?m)^  child_run_timeout_seconds: .*$`, "  child_run_timeout_seconds: 1"},
 		{"silence shorter than heartbeat", `(?m)^  stream_silence_seconds: .*$`, "  stream_silence_seconds: 1"},
 		{"dial outlasts fetch", `(?m)^    dial_timeout_seconds: .*$`, "    dial_timeout_seconds: 1000"},
-		{"insecure overpass endpoint", `https://overpass-api\.de`, "http://overpass-api.de"},
+		{"insecure geoapify endpoint", `https://api\.geoapify\.com`, "http://api.geoapify.com"},
 		{"missing limit", `(?m)^  child_links_per_run: .*$`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,8 +106,10 @@ func TestLoadOverlaysChangeOnlyWhatTheyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("APP_LOGIN_USER", "demo")
+	t.Setenv("APP_LOGIN_PASSWORD", "a-long-enough-password")
 	for file, want := range map[string]config.Access{
-		"compose.yaml": config.AccessLocalContainer, "gcp.yaml": config.AccessReadOnly,
+		"compose.yaml": config.AccessLocalContainer, "gcp.yaml": config.AccessPassword,
 	} {
 		got, err := config.Load(filepath.Join(dir, "app.yaml"), filepath.Join(dir, file))
 		if err != nil || got.Server.Access != want || got.Server.ListTimeoutSeconds != base.Server.ListTimeoutSeconds || got.AI.ClaudeModel != base.AI.ClaudeModel {
@@ -116,5 +118,38 @@ func TestLoadOverlaysChangeOnlyWhatTheyList(t *testing.T) {
 	}
 	if base.Server.Access != config.AccessLocal {
 		t.Fatalf("base access = %q, want the strictest local mode", base.Server.Access)
+	}
+}
+
+func TestLoadRefusesPasswordAccessWithoutAStrongLogin(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://raft:raft@localhost:5432/raft?sslmode=disable")
+	dir := filepath.Join("..", "..", "config")
+	for _, tc := range []struct{ name, user, password string }{
+		{"no password", "demo", ""},
+		{"short password", "demo", "hunter2"},
+		{"no user", "", "a-long-enough-password"},
+		{"colon in user", "de:mo", "a-long-enough-password"},
+	} {
+		t.Setenv("APP_LOGIN_USER", tc.user)
+		t.Setenv("APP_LOGIN_PASSWORD", tc.password)
+		if _, err := config.Load(filepath.Join(dir, "app.yaml"), filepath.Join(dir, "gcp.yaml")); err == nil {
+			t.Errorf("%s: expected startup to fail", tc.name)
+		}
+	}
+}
+
+func TestLoadSeedOnStartupToggle(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://raft:raft@localhost:5432/raft?sslmode=disable")
+	path := filepath.Join("..", "..", "config", "app.yaml")
+	for raw, want := range map[string]bool{"": false, "true": true, "1": true, "false": false} {
+		t.Setenv("SEED_ON_STARTUP", raw)
+		cfg, err := config.Load(path, "")
+		if err != nil || cfg.App.SeedOnStartup != want {
+			t.Fatalf("SEED_ON_STARTUP=%q: got %v, %v; want %v", raw, cfg.App.SeedOnStartup, err, want)
+		}
+	}
+	t.Setenv("SEED_ON_STARTUP", "yes please")
+	if _, err := config.Load(path, ""); err == nil {
+		t.Fatal("expected an invalid SEED_ON_STARTUP to fail startup")
 	}
 }

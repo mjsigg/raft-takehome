@@ -24,6 +24,7 @@ import (
 )
 
 type SourceIntakeSettings struct {
+	Geoapify        ingest.GeoapifyLimits
 	GateProvider    ai.Provider `json:"gate_provider"`
 	DefaultModel    string      `json:"default_model"`
 	AvailableModels []string    `json:"available_models"`
@@ -38,12 +39,15 @@ type SourceIntakeSettings struct {
 	DiscoverTimeout      time.Duration       `json:"-"`
 	MaxRequestBytes      int64               `json:"-"`
 	BaseClaude           *ai.ClaudeClient    `json:"-"`
+	YouTubeSearchEnabled bool                `json:"youtube_search_enabled"`
+	YouTubeAPIKey        string              `json:"-"`
 	Username             string              `json:"username"` // recorded on overrides
 	Judge                ai.OfferJudge       `json:"-"`
 	Gates                ai.OfferGates       `json:"-"`
 
 	ResolveOffersMax int                    `json:"resolve_offers_max"`
 	Resolver         ingest.SourceExtractor `json:"-"` // nil without a Claude key
+	Events           *eventLog              `json:"-"`
 }
 
 type SourceDocumentsResponse struct {
@@ -66,10 +70,11 @@ type SubmitSourceRequest struct {
 }
 
 type DiscoverSourcesRequest struct {
-	Query string  `json:"query,omitempty"`
-	Lat   float64 `json:"lat,omitempty"`
-	Lon   float64 `json:"lon,omitempty"`
-	Year  int     `json:"year,omitempty"`
+	Query    string                      `json:"query,omitempty"`
+	Lat      float64                     `json:"lat,omitempty"`
+	Lon      float64                     `json:"lon,omitempty"`
+	Year     int                         `json:"year,omitempty"`
+	Provider ingest.SocialSearchProvider `json:"provider,omitempty"`
 }
 
 type DiscoveredSourceItem struct {
@@ -85,6 +90,7 @@ type DiscoverSourcesResponse struct {
 }
 
 func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.SourceGate, extractor ingest.SourceExtractor, maxInputBytes int, settings SourceIntakeSettings) {
+	settings.YouTubeSearchEnabled = settings.YouTubeAPIKey != ""
 	if settings.Timezone == "" {
 		settings.Timezone = "UTC"
 	}
@@ -174,6 +180,9 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			Judge:           settings.Judge,
 			Gates:           settings.Gates,
 		}
+		if settings.BaseClaude != nil {
+			opts.XPostFinder = settings.BaseClaude
+		}
 		if opts.BypassGate {
 			override, err := deals.ParseOverride(input.OverrideReason, settings.Username, "", time.Now())
 			if err != nil {
@@ -200,10 +209,57 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		// delivery, while the server finishes the run (bounded by RunTimeout) and saves to Postgres.
 		runCtx := context.WithoutCancel(r.Context())
 
+		evKind := "source"
+		if ingest.IsXURL(target) {
+			evKind = "x_scrape"
+		}
+		var evID string
+		if settings.Events != nil {
+			evID = settings.Events.Start(r, evKind, target.String(), "starting pipeline", &RetryAction{
+				Kind: evKind,
+				URL:  target.String(),
+			})
+		}
+		recordStage := func(ev ingest.StageEvent) {
+			if settings.Events == nil || evID == "" || ev.Depth > 0 {
+				return
+			}
+			st := EventRunning
+			switch ev.State {
+			case ingest.StageOK:
+				st = EventOK
+			case ingest.StageWarn:
+				st = EventWarn
+			case ingest.StageFail:
+				st = EventError
+			}
+			if ev.Stage == ingest.StageDone {
+				finalStatus := EventOK
+				detail := ev.Summary
+				if ev.Document != nil {
+					switch ev.Document.Outcome {
+					case ingest.SourceFetchFailed, ingest.SourceExtractionFailed:
+						finalStatus = EventError
+						if ev.Document.LastError != "" {
+							detail = ev.Document.LastError
+						}
+					case ingest.SourceIrrelevant, ingest.SourceUnsupported, ingest.SourceUnavailable, ingest.SourceNoCandidates:
+						finalStatus = EventWarn
+					case ingest.SourceCandidates:
+						detail = fmt.Sprintf("%d candidate(s) extracted", len(ev.Document.Candidates))
+					}
+				}
+				settings.Events.Finish(evID, finalStatus, detail)
+				return
+			}
+			settings.Events.AddStage(evID, string(ev.Stage), st, ev.Summary)
+		}
+
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			send, stop := openStream(w, r.Context(), settings.Limits.Heartbeat)
 			defer stop()
 			sendEvent := func(ev ingest.StageEvent) {
+				recordStage(ev)
 				if r.Context().Err() != nil {
 					return
 				}
@@ -216,18 +272,38 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			}
 			if _, err := ingest.CheckPublicSourceStream(runCtx, pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, sendEvent); err != nil {
 				slog.Error("source check failed", "url", target.String(), "error", err)
-				sendEvent(ingest.StageEvent{Stage: ingest.StageError, State: ingest.StageFail, Summary: "Could not save the source check."})
+				if settings.Events != nil && evID != "" {
+					settings.Events.Finish(evID, EventError, err.Error())
+				}
+				summary := "Could not save the source check."
+				if errors.Is(err, ingest.ErrCheckInProgress) {
+					summary = checkInProgressMessage
+				}
+				sendEvent(ingest.StageEvent{Stage: ingest.StageError, State: ingest.StageFail, Summary: summary})
 			}
 			return
 		}
 
-		document, err := ingest.CheckPublicSourceStream(runCtx, pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, nil)
+		document, err := ingest.CheckPublicSourceStream(runCtx, pool, target, input.URL, gate, activeExtractor, maxInputBytes, opts, recordStage)
 		if errors.Is(err, deals.ErrInvalidInput) {
+			if settings.Events != nil && evID != "" {
+				settings.Events.Finish(evID, EventError, err.Error())
+			}
 			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, ingest.ErrCheckInProgress) {
+			if settings.Events != nil && evID != "" {
+				settings.Events.Finish(evID, EventError, err.Error())
+			}
+			writeError(w, http.StatusConflict, checkInProgressMessage)
 			return
 		}
 		if err != nil {
 			slog.Error("source check failed", "url", target.String(), "error", err)
+			if settings.Events != nil && evID != "" {
+				settings.Events.Finish(evID, EventError, err.Error())
+			}
 			writeError(w, http.StatusServiceUnavailable, "Could not save the source check.")
 			return
 		}
@@ -263,6 +339,9 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			return
 		}
 		opts := ingest.SourceOptions{Limits: settings.Limits, Judge: settings.Judge, Gates: settings.Gates}
+		if settings.BaseClaude != nil {
+			opts.XPostFinder = settings.BaseClaude
+		}
 		run, err := ingest.BeginResolve(r.Context(), pool, input, opts)
 		if err != nil {
 			writeDomainError(w, err)
@@ -328,9 +407,11 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		input.Username = settings.Username
 		promoted, err := ingest.PromoteCandidate(r.Context(), pool, input)
 		if err != nil {
+			slog.Warn("promote failed", "document", input.SourceDocumentID, "candidate", input.CandidateIndex, "another_offer", input.AnotherOffer, "error", err)
 			writeDomainError(w, err)
 			return
 		}
+		slog.Info("promote saved", "document", input.SourceDocumentID, "candidate", input.CandidateIndex, "business", promoted.Business.ID, "override", promoted.Listing.HumanOverride != nil)
 		writeJSON(w, http.StatusCreated, promoted)
 	})
 
@@ -340,10 +421,7 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			writeError(w, http.StatusForbidden, "Source discovery requires a same-origin local request.")
 			return
 		}
-		if settings.BaseClaude == nil {
-			writeError(w, http.StatusServiceUnavailable, "Source discovery requires ANTHROPIC_API_KEY.")
-			return
-		}
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
 		var req DiscoverSourcesRequest
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -365,25 +443,50 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			found ai.DiscoveredSources
 			err   error
 		)
-		if q := strings.TrimSpace(req.Query); q != "" {
-			found, err = settings.BaseClaude.DiscoverSourceURLsByQuery(r.Context(), q, year)
+		q := strings.TrimSpace(req.Query)
+		switch req.Provider {
+		case ingest.SearchBluesky, ingest.SearchYouTube:
+			if q == "" || len(q) > 256 {
+				writeError(w, http.StatusBadRequest, "Enter a city, merchant, or search phrase up to 256 bytes.")
+				return
+			}
+			if req.Provider == ingest.SearchYouTube && !settings.YouTubeSearchEnabled {
+				writeError(w, http.StatusServiceUnavailable, "YouTube discovery requires YOUTUBE_API_KEY.")
+				return
+			}
+			client := &http.Client{
+				Timeout:       settings.Limits.Fetch.Timeout,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			found, err = ingest.SearchSocialSources(r.Context(), client, req.Provider, q, year, settings.YouTubeAPIKey)
 			if err != nil {
-				slog.Warn("discover sources by query failed", "query", q, "error", err)
+				slog.Warn("social source discovery failed", "provider", req.Provider, "error", err)
+				writeError(w, http.StatusBadGateway, "The selected provider could not complete the search. Try again later.")
+				return
+			}
+		case "":
+			if settings.BaseClaude == nil {
+				writeError(w, http.StatusServiceUnavailable, "Source discovery requires ANTHROPIC_API_KEY.")
+				return
+			}
+			if q == "" {
+				coords, cErr := deals.ParseCoords(req.Lat, req.Lon)
+				if cErr != nil {
+					writeDomainError(w, cErr)
+					return
+				}
+				found, err = settings.BaseClaude.DiscoverSourceURLs(r.Context(), coords, year)
+			} else {
+				found, err = settings.BaseClaude.DiscoverSourceURLsByQuery(r.Context(), q, year)
+			}
+			if err != nil {
+				slog.Warn("web source discovery failed", "error", err)
 				writeDomainError(w, err)
 				return
 			}
-		} else {
-			coords, cErr := deals.ParseCoords(req.Lat, req.Lon)
-			if cErr != nil {
-				writeDomainError(w, cErr)
-				return
-			}
-			found, err = settings.BaseClaude.DiscoverSourceURLs(r.Context(), coords, year)
-			if err != nil {
-				slog.Warn("discover sources failed", "lat", coords.Lat, "lon", coords.Lon, "error", err)
-				writeDomainError(w, err)
-				return
-			}
+		default:
+			writeError(w, http.StatusBadRequest, "Unknown discovery provider.")
+			return
 		}
 
 		// Filter to valid public URLs and check which are already registered in source_documents.
@@ -462,12 +565,47 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 		if cat == "" {
 			cat = "all"
 		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(settings.Limits.Overpass.TotalTimeout() + settings.Limits.WriteGrace))
-		leads, err := ingest.ScanOverpassArea(r.Context(), coords, req.RadiusMeters, cat, req.Limit, settings.Limits.Overpass)
+		if settings.Geoapify.APIKey == "" {
+			writeError(w, http.StatusServiceUnavailable, "The shop scan needs a Geoapify key (GEOAPIFY_KEY). You can still paste a business's website into Find & Add Deals.")
+			return
+		}
+		// One search, retried once.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2*settings.Geoapify.Timeout + settings.Limits.WriteGrace + 2*time.Second))
+		var evID string
+		if settings.Events != nil {
+			catLabel := map[string]string{
+				"food_drink": "Food & Drink",
+				"retail":     "Retail",
+				"service":    "Service",
+				"attraction": "Attraction",
+				"all":        "All categories",
+			}[cat]
+			if catLabel == "" {
+				catLabel = cat
+			}
+			evID = settings.Events.Start(r, "shop_scan",
+				fmt.Sprintf("Finding %s (%.1f km)", catLabel, float64(req.RadiusMeters)/1000.0),
+				fmt.Sprintf("searching Geoapify near %.3f, %.3f", coords.Lat, coords.Lon),
+				&RetryAction{Kind: "shop_scan", Lat: coords.Lat, Lon: coords.Lon, RadiusMeters: req.RadiusMeters, Category: cat},
+			)
+		}
+		leads, err := ingest.ScanArea(r.Context(), coords, req.RadiusMeters, cat, req.Limit, settings.Geoapify)
 		if err != nil {
-			slog.Warn("scan-area overpass failed", "lat", coords.Lat, "lon", coords.Lon, "category", cat, "error", err)
+			slog.Warn("shop scan failed", "lat", coords.Lat, "lon", coords.Lon, "category", cat, "error", err)
+			if settings.Events != nil && evID != "" {
+				settings.Events.Finish(evID, EventError, err.Error())
+			}
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
+		}
+		if settings.Events != nil && evID != "" {
+			settings.Events.Finish(evID, EventOK, fmt.Sprintf("mapped %d local shops", len(leads)))
+		}
+		if pool != nil {
+			// Without this a promoted deal has no location. The scan results are still returned.
+			if err := ingest.SaveScanLeads(r.Context(), pool, leads); err != nil {
+				slog.Warn("could not save scanned shops", "error", err)
+			}
 		}
 
 		// Cross-check discovered website URLs against registered source_documents.
@@ -505,6 +643,74 @@ func registerSourceIntake(mux *http.ServeMux, pool *pgxpool.Pool, gate ai.Source
 			Total:      len(leads),
 			Businesses: leads,
 		})
+	})
+
+	mux.HandleFunc(string(RouteGeocode), func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if q == "" {
+			writeError(w, http.StatusBadRequest, "query parameter q is required")
+			return
+		}
+		var evID string
+		if settings.Events != nil {
+			evID = settings.Events.Start(r, "geocode", fmt.Sprintf("Geocode %q", q), "querying Nominatim", &RetryAction{Kind: "geocode", Query: q})
+		}
+		res, err := ingest.GeocodeArea(r.Context(), q)
+		if err != nil {
+			if settings.Events != nil && evID != "" {
+				settings.Events.Finish(evID, EventError, err.Error())
+			}
+			if errors.Is(err, deals.ErrInvalidInput) {
+				writeDomainError(w, err)
+				return
+			}
+			slog.Warn("geocode failed", "query", q, "error", err)
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if settings.Events != nil && evID != "" {
+			settings.Events.Finish(evID, EventOK, res.DisplayName)
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	type EnrichSocialsRequest struct {
+		URLs []string `json:"urls"`
+	}
+	type EnrichSocialsResponse struct {
+		Socials map[string]deals.Socials `json:"socials"`
+	}
+	mux.HandleFunc(string(RouteEnrichSocials), func(w http.ResponseWriter, r *http.Request) {
+		if !requestAllowed(settings.Access, r) {
+			writeError(w, http.StatusForbidden, "Social enrichment requires a same-origin local request.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, settings.MaxRequestBytes)
+		var req EnrichSocialsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		var evID string
+		if settings.Events != nil {
+			evID = settings.Events.Start(r, "socials",
+				fmt.Sprintf("Grab socials (%d site%s)", len(req.URLs), map[bool]string{true: "", false: "s"}[len(req.URLs) == 1]),
+				"scanning homepages for X / IG / FB links",
+				&RetryAction{Kind: "socials", URLs: req.URLs},
+			)
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
+		found := ingest.GrabBatchWebsiteSocials(r.Context(), req.URLs, settings.Limits.Fetch)
+		if settings.Events != nil && evID != "" {
+			xCount := 0
+			for _, s := range found {
+				if s.X != "" {
+					xCount++
+				}
+			}
+			settings.Events.Finish(evID, EventOK, fmt.Sprintf("found socials on %d/%d sites (%d with X)", len(found), len(req.URLs), xCount))
+		}
+		writeJSON(w, http.StatusOK, EnrichSocialsResponse{Socials: found})
 	})
 }
 
@@ -616,6 +822,11 @@ func requestAllowed(access config.Access, r *http.Request) bool {
 	if access == config.AccessReadOnly {
 		return r.Method == http.MethodGet || r.Method == http.MethodHead
 	}
+	// The login is checked before this. The browser sends it automatically, so requests from
+	// other sites are still refused.
+	if access == config.AccessPassword {
+		return sameOrigin(r, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+	}
 	if access != config.AccessLocalContainer {
 		peer, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil || !net.ParseIP(peer).IsLoopback() {
@@ -631,13 +842,21 @@ func requestAllowed(access config.Access, r *http.Request) bool {
 	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
 		return false
 	}
+	return sameOrigin(r, r.TLS != nil)
+}
+
+// sameOrigin refuses a request a browser sent from another site. https says how the
+// browser reached the server, which behind a proxy is not how the proxy did.
+func sameOrigin(r *http.Request, https bool) bool {
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)
 		return err == nil && u.User == nil && strings.EqualFold(u.Host, r.Host) &&
-			(u.Scheme == "http" && r.TLS == nil || u.Scheme == "https" && r.TLS != nil)
+			(u.Scheme == "http" && !https || u.Scheme == "https" && https)
 	}
 	return true
 }
+
+const checkInProgressMessage = "This URL is already being checked. Wait for that check to finish."

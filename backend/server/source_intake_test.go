@@ -55,6 +55,28 @@ func TestResolveNeedsLocalRequestAndKeys(t *testing.T) {
 	}
 }
 
+func TestSourceDiscoveryProviderRequirements(t *testing.T) {
+	mux := http.NewServeMux()
+	registerSourceIntake(mux, nil, nil, nil, 0, SourceIntakeSettings{Access: config.AccessLocal, MaxRequestBytes: 1024})
+	for _, tc := range []struct {
+		body, message string
+		status        int
+	}{
+		{`{"query":"San Antonio"}`, "ANTHROPIC_API_KEY", http.StatusServiceUnavailable},
+		{`{"provider":"youtube","query":"San Antonio"}`, "YOUTUBE_API_KEY", http.StatusServiceUnavailable},
+		{`{"provider":"bluesky"}`, "Enter a city", http.StatusBadRequest},
+		{`{"provider":"unknown","query":"San Antonio"}`, "Unknown discovery provider", http.StatusBadRequest},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/sources/discover", strings.NewReader(tc.body))
+		r.RemoteAddr = "127.0.0.1:51234"
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, r)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %s", tc.body, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestAccessModes(t *testing.T) {
 	const local, docker = "127.0.0.1:5000", "172.18.0.1:5000"
 	for _, tc := range []struct {

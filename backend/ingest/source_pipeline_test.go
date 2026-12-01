@@ -50,7 +50,7 @@ func TestPipelineTrace(t *testing.T) {
 	}{
 		{name: "fetch error", fetchErr: errors.New("connection refused")},
 		{name: "http 404", status: 404},
-		{name: "not html", mime: "application/pdf"},
+		{name: "not html", mime: "image/png"},
 		{name: "empty page", body: "<main></main>"},
 		{name: "over budget", body: page, maxBytes: 20},
 		{name: "gate error", body: page, gate: gateFixture(func() (ai.SourceGateResult, error) { return ai.SourceGateResult{}, errors.New("gate down") })},

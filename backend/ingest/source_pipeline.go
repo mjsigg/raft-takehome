@@ -44,9 +44,18 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	}
 	report := stageReporter{target: target, depth: opts.Depth, onEvent: onEvent, doc: &doc}
 
-	// 1. VerifyURL
+	// 1. VerifyURL (X/Twitter URLs use our dedicated oEmbed / X API scraper)
 	report.begin(StageVerifyURL, "fetching "+target.Hostname())
-	page, stop := fetchPage(ctx, client, target, opts.Limits.Fetch.MaxPageBytes)
+	var page publicSourcePage
+	var stop *stageStop
+	switch {
+	case isXURL(target):
+		page, stop = fetchXPage(ctx, client, target, opts)
+	case target.Hostname() == "bsky.app":
+		page, stop = fetchBlueskyPost(ctx, client, target)
+	default:
+		page, stop = fetchPage(ctx, client, target, opts.Limits.Fetch.MaxPageBytes)
+	}
 	if page.url != nil {
 		doc.CanonicalURL, doc.Publisher = page.url.String(), page.url.Hostname()
 	}
@@ -66,9 +75,15 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 	}
 	doc.ContentHash, doc.CleanedText, doc.Blocks = text.hash, text.cleaned, text.blocks
 	size := fmt.Sprintf("%.1f KB · %s", float64(len(text.cleaned))/1024.0, text.hash[:8])
+	extractState := StageOK
+	if len(text.issues) > 0 {
+		extractState = StageWarn
+		size += fmt.Sprintf(" · %d part(s) unread", len(text.issues))
+	}
 
 	// An unchanged page reuses its last result instead of paying for Jev and Claude again.
-	if cached := reusableResult(doc, opts); cached != nil {
+	// A partial read is never reused: an older saved result may not say what is missing.
+	if cached := reusableResult(doc, opts); cached != nil && len(text.issues) == 0 {
 		doc.GateProvider, doc.GateConfidence, doc.GateKind = cached.GateProvider, cached.GateConfidence, cached.GateKind
 		doc.Method, doc.Outcome, doc.Candidates = cached.Method, cached.Outcome, cached.Candidates
 		doc.Issues = append(doc.Issues, cached.Issues...)
@@ -79,7 +94,8 @@ func checkPublicSource(ctx context.Context, client *http.Client, target *url.URL
 		report.end(StageNormalize, StageOK, fmt.Sprintf("cached · %d candidate(s)", len(doc.Candidates)))
 		return doc
 	}
-	report.end(StageExtract, StageOK, size)
+	doc.Issues = append(doc.Issues, text.issues...)
+	report.end(StageExtract, extractState, size)
 
 	// 3. VerifyContent
 	if opts.BypassGate {
@@ -130,7 +146,7 @@ func fetchPage(ctx context.Context, client *http.Client, target *url.URL, maxByt
 	if err != nil {
 		return publicSourcePage{}, &stageStop{outcome: SourceFetchFailed, state: StageFail, summary: "fetch failed", code: IssueFetchFailed, err: err}
 	}
-	if !page.html {
+	if !page.html && !page.pdf {
 		return page, &stageStop{outcome: SourceUnsupported, state: StageWarn, summary: "unsupported content type",
 			code: IssueUnsupported, err: fmt.Errorf("response content-type is not HTML")}
 	}
@@ -145,53 +161,64 @@ type sourceText struct {
 	cleaned      string
 	hash         string
 	blocks       []Block
+	issues       []SourceIssue // parts of the source that were not read
 }
 
 // extractText returns the metadata it found even when the text itself is unusable.
 func extractText(ctx context.Context, client *http.Client, page publicSourcePage, maxInputBytes int, maxCaptionBytes int64) (sourceText, *stageStop) {
-	article, err := html.Parse(strings.NewReader(string(page.body)))
-	if err != nil {
-		return sourceText{}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "HTML parse error", code: IssueParseFailed, err: err}
-	}
 	out := sourceText{canonicalURL: page.url.String()}
-	var main *html.Node
-	var visit func(*html.Node)
-	visit = func(node *html.Node) {
-		if node.Type == html.ElementNode {
-			switch node.Data {
-			case "main":
-				if main == nil {
-					main = node
-				}
-			case "meta":
-				if sourceAttr(node, "property") == "article:modified_time" {
-					if modified, err := time.Parse(time.RFC3339, sourceAttr(node, "content")); err == nil {
-						out.modifiedAt = &modified
+	var article *html.Node
+	if page.pdf {
+		cleaned, blocks, issues, err := extractPDFText(page.body)
+		if err != nil {
+			return sourceText{}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "PDF parse error", code: IssueParseFailed, err: err}
+		}
+		out.cleaned, out.blocks, out.issues = cleaned, blocks, issues
+	} else {
+		var err error
+		article, err = html.Parse(strings.NewReader(string(page.body)))
+		if err != nil {
+			return sourceText{}, &stageStop{outcome: SourceExtractionFailed, state: StageFail, summary: "HTML parse error", code: IssueParseFailed, err: err}
+		}
+		var main *html.Node
+		var visit func(*html.Node)
+		visit = func(node *html.Node) {
+			if node.Type == html.ElementNode {
+				switch node.Data {
+				case "main":
+					if main == nil {
+						main = node
 					}
-				}
-			case "link":
-				if sourceAttr(node, "rel") == "canonical" {
-					if canonical, err := ParsePublicSourceURL(sourceAttr(node, "href")); err == nil &&
-						canonical.Host == page.url.Host &&
-						strings.TrimRight(canonical.EscapedPath(), "/") == strings.TrimRight(page.url.EscapedPath(), "/") {
-						out.canonicalURL = canonical.String()
+				case "meta":
+					if sourceAttr(node, "property") == "article:modified_time" {
+						if modified, err := time.Parse(time.RFC3339, sourceAttr(node, "content")); err == nil {
+							out.modifiedAt = &modified
+						}
+					}
+				case "link":
+					if sourceAttr(node, "rel") == "canonical" {
+						if canonical, err := ParsePublicSourceURL(sourceAttr(node, "href")); err == nil &&
+							canonical.Host == page.url.Host &&
+							strings.TrimRight(canonical.EscapedPath(), "/") == strings.TrimRight(page.url.EscapedPath(), "/") {
+							out.canonicalURL = canonical.String()
+						}
 					}
 				}
 			}
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				visit(child)
+			}
 		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			visit(child)
+		visit(article)
+		if main == nil {
+			main = article
 		}
-	}
-	visit(article)
-	if main == nil {
-		main = article
-	}
 
-	out.cleaned, out.blocks = visibleNodeText(main), PageBlocks(main, page.url)
-	if isYouTubeURL(page.url) {
-		if transcript, ok := extractYouTubeText(ctx, client, string(page.body), maxCaptionBytes); ok {
-			out.cleaned, out.blocks = transcript, textBlocks(transcript)
+		out.cleaned, out.blocks = visibleNodeText(main), PageBlocks(main, page.url)
+		if isYouTubeURL(page.url) {
+			if transcript, ok := extractYouTubeText(ctx, client, string(page.body), maxCaptionBytes); ok {
+				out.cleaned, out.blocks = transcript, textBlocks(transcript)
+			}
 		}
 	}
 	if maxInputBytes <= 0 {

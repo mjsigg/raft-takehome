@@ -148,39 +148,50 @@ func NewClaudeClient(cfg ClaudeConfig) (*ClaudeClient, error) {
 	}, nil
 }
 
-func (c *ClaudeClient) PlanItinerary(ctx context.Context, req ItineraryRequest, candidates []deals.NavigatorDeal) (Itinerary, error) {
-	base, err := (DeterministicEngine{}).PlanItinerary(ctx, req, candidates)
-	if err != nil || len(base.Stops) == 0 {
-		return base, err
-	}
+const highlightSystem = `You choose which facts to show a veteran first in a report about their planned trip.
+You are given numbered facts the app wrote, and what the person wants the highlights to focus on.
+Pick up to 4 fact IDs that are most useful for that focus, most important first. Prefer facts on the focus topic.
+Add a fact from another topic only if missing it could waste the person's trip. Return IDs only.`
 
-	stopsJSON, err := json.Marshal(base.Stops)
+// ChooseHighlights asks the model which of the app's statements to show first. It returns
+// IDs only, so the model cannot write anything the person reads.
+func (c *ClaudeClient) ChooseHighlights(ctx context.Context, focus ReportFocus, statements []Statement) ([]string, error) {
+	ids := make([]string, len(statements))
+	for i, s := range statements {
+		ids[i] = s.ID
+	}
+	schema, err := json.Marshal(map[string]any{
+		"type": "object", "additionalProperties": false, "required": []string{"ids"},
+		"properties": map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": ids}}},
+	})
 	if err != nil {
-		return Itinerary{}, fmt.Errorf("ai.ClaudeClient.PlanItinerary marshal stops: %w", err)
+		return nil, fmt.Errorf("ai.ChooseHighlights schema: %w", err)
 	}
-
-	prompt := fmt.Sprintf(
-		"You are a Veterans Day Navigator assistant. Given these structured stops in %s: %s\n"+
-			"Write a concise, practical 2-sentence route briefing highlighting timing tips, ID proof to bring, and any pacing advice.",
-		req.Metro, string(stopsJSON),
-	)
-
-	payload := claudeRequest{
+	facts, err := json.Marshal(statements)
+	if err != nil {
+		return nil, fmt.Errorf("ai.ChooseHighlights facts: %w", err)
+	}
+	reply, err := c.sendMessages(ctx, claudeRequest{
 		Model:     c.model,
-		MaxTokens: 220,
-		Messages:  []claudeMessage{{Role: "user", Content: prompt}},
-	}
-	decoded, err := c.sendMessages(ctx, payload)
+		MaxTokens: min(c.maxOutputTokens, 512),
+		System:    highlightSystem,
+		Messages:  []claudeMessage{{Role: "user", Content: fmt.Sprintf("Focus: %s\nFacts: %s", focus, facts)}},
+		Output:    &claudeOutputConfig{Format: claudeJSONFormat{Type: "json_schema", Schema: schema}},
+	})
 	if err != nil {
-		return Itinerary{}, fmt.Errorf("Claude itinerary: %w", err)
+		return nil, fmt.Errorf("ai.ChooseHighlights: %w", err)
 	}
-	if len(decoded.Content) == 0 || strings.TrimSpace(decoded.Content[0].Text) == "" {
-		return Itinerary{}, fmt.Errorf("Claude itinerary: empty response content: %w", ErrInvalidResponse)
+	text, ok := lastClaudeTextBlock(reply)
+	if !ok {
+		return nil, fmt.Errorf("ai.ChooseHighlights: empty reply (stop_reason=%q): %w", reply.StopReason, ErrInvalidResponse)
 	}
-	base.Provider = ProviderClaude
-	base.ModelName = c.model
-	base.Summary = strings.TrimSpace(decoded.Content[0].Text)
-	return base, nil
+	var out struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, fmt.Errorf("ai.ChooseHighlights decode: %w: %w", ErrInvalidResponse, err)
+	}
+	return out.IDs, nil
 }
 
 // WithModel returns a shallow copy of ClaudeClient targeting an alternate validated model ID.
@@ -323,6 +334,62 @@ func (c *ClaudeClient) DiscoverSourceURLsByQuery(ctx context.Context, query stri
 		return DiscoveredSources{}, fmt.Errorf("Claude web query discovery decode: %w: %w", ErrInvalidResponse, err)
 	}
 	return out, nil
+}
+
+// FindXPostURLs uses Anthropic's built-in web_search tool to find public X (Twitter) status
+// post URLs from a specific handle that mention Veterans Day deals or offers.
+func (c *ClaudeClient) FindXPostURLs(ctx context.Context, handle string, year int) ([]string, error) {
+	h := strings.TrimPrefix(strings.TrimSpace(handle), "@")
+	if h == "" {
+		return nil, fmt.Errorf("%w: handle is required", deals.ErrInvalidInput)
+	}
+	prompt := fmt.Sprintf(
+		"Search X (Twitter) for public posts by @%s mentioning Veterans Day deals, discounts, or free meals (especially %d or recent years). "+
+			"Use queries like site:x.com/%s \"Veterans Day\" or site:twitter.com/%s \"Veterans Day\". "+
+			"Return up to 5 real status post URLs (https://x.com/%s/status/...) actually returned by web_search. "+
+			"If none are found, return an empty urls array.",
+		h, year, h, h, h,
+	)
+	const xPostsSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["urls"],
+  "properties": {
+    "urls": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}`
+	reply, err := c.sendMessages(ctx, claudeRequest{
+		Model:     c.model,
+		MaxTokens: min(c.maxOutputTokens, 1024),
+		System:    "You locate public X (Twitter) status post URLs for a given handle. Return only real status URLs returned by web_search, formatted strictly to the JSON schema.",
+		Messages:  []claudeMessage{{Role: "user", Content: prompt}},
+		Tools: []claudeTool{
+			{Type: "web_search_20250305", Name: "web_search", MaxUses: 3},
+		},
+		Output: &claudeOutputConfig{
+			Format: claudeJSONFormat{
+				Type:   "json_schema",
+				Schema: json.RawMessage(xPostsSchema),
+			},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Claude X post search: %w", err)
+	}
+	text, ok := lastClaudeTextBlock(reply)
+	if !ok || !json.Valid([]byte(text)) {
+		return nil, fmt.Errorf("Claude X post search returned incomplete output (stop_reason=%q): %w", reply.StopReason, ErrInvalidResponse)
+	}
+	var out struct {
+		URLs []string `json:"urls"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, fmt.Errorf("Claude X post search decode: %w: %w", ErrInvalidResponse, err)
+	}
+	return out.URLs, nil
 }
 
 func lastClaudeTextBlock(reply claudeResponse) (string, bool) {

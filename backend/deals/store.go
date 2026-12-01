@@ -201,7 +201,8 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			d.human_verified,
 			d.human_override,
 			COALESCE(ev.evidence_url, ''),
-			COALESCE(ev.source_name, '')
+			COALESCE(ev.source_name, ''),
+			hist.years
 		FROM deal_listings d
 		JOIN businesses b ON b.id = d.business_id
 		LEFT JOIN locations l
@@ -214,6 +215,11 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			ORDER BY se.observed_at DESC
 			LIMIT 1
 		) ev ON true
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(ARRAY_AGG(DISTINCT h.year::int ORDER BY h.year::int), '{}') AS years
+			FROM deal_listings h
+			WHERE h.business_id = b.id AND h.status = 'active' AND h.year <= d.year
+		) hist ON true
 		WHERE d.year = $2
 		  AND ($1 = '' OR l.metro = $1 OR (l.id IS NULL AND b.scope = 'national_franchise'))
 		ORDER BY b.name, COALESCE(l.address, ''), d.offer_summary`
@@ -236,12 +242,14 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			aiVerified, humanVerified                                         bool
 			override                                                          *Override
 			evidenceURL, sourceName                                           string
+			recordedYears                                                     []int
 		)
 		if err := rows.Scan(
 			&listingID, &locID, &bizIDRaw, &bizName, &scopeRaw, &catRaw, &websiteURL, &socials,
 			&rowMetro, &addr, &city, &state, &phone, &lat, &lon,
 			&rowYear, &summary, &windowRaw, &fulfillRaw, &idReqRaw, &hours, &st,
 			&aiVerified, &humanVerified, &override, &evidenceURL, &sourceName,
+			&recordedYears,
 		); err != nil {
 			return nil, fmt.Errorf("deals.ListNavigatorDeals scan: %w", err)
 		}
@@ -322,82 +330,13 @@ func ListNavigatorDeals(ctx context.Context, pool *pgxpool.Pool, metro MetroID, 
 			HumanOverride: override,
 			EvidenceURL:   evidenceURL,
 			SourceName:    sourceName,
+
+			RecordedYears:   recordedYears,
+			HistoryStrength: HistoryStrengthFor(recordedYears),
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("deals.ListNavigatorDeals rows: %w", err)
-	}
-	return results, nil
-}
-
-// ListPlannerBusinesses aggregates multi-year participation per business.
-// Pass an empty MetroID ("") to aggregate nationwide across all metros.
-func ListPlannerBusinesses(ctx context.Context, pool *pgxpool.Pool, metro MetroID) ([]PlannerBusiness, error) {
-	const query = `
-		SELECT
-			b.id,
-			b.name,
-			b.scope,
-			b.category,
-			COUNT(DISTINCT l.id) AS location_count,
-			COUNT(DISTINCT d.year) FILTER (WHERE d.status = 'active') AS years_active,
-			COALESCE(ARRAY_AGG(DISTINCT d.year ORDER BY d.year) FILTER (WHERE d.status = 'active'), '{}') AS active_years,
-			COALESCE(MAX(d.year) FILTER (WHERE d.status = 'active'), 0) AS last_active_year
-		FROM businesses b
-		JOIN locations l ON l.business_id = b.id
-		LEFT JOIN deal_listings d
-		  ON d.business_id = b.id
-		 AND (d.location_id IS NULL OR d.location_id = l.id)
-		WHERE ($1 = '' OR l.metro = $1)
-		GROUP BY b.id
-		ORDER BY years_active DESC, b.name`
-
-	rows, err := pool.Query(ctx, query, metro)
-	if err != nil {
-		return nil, fmt.Errorf("deals.ListPlannerBusinesses(%s): %w", metro, err)
-	}
-	defer rows.Close()
-
-	var results []PlannerBusiness
-	for rows.Next() {
-		var (
-			bizIDRaw, bizName, scopeRaw, catRaw string
-			locCount, yearsActive, lastYear     int
-			activeYears                         []int
-		)
-		if err := rows.Scan(
-			&bizIDRaw, &bizName, &scopeRaw, &catRaw,
-			&locCount, &yearsActive, &activeYears, &lastYear,
-		); err != nil {
-			return nil, fmt.Errorf("deals.ListPlannerBusinesses scan: %w", err)
-		}
-
-		bizID, err := ParseBusinessID(bizIDRaw)
-		if err != nil {
-			return nil, err
-		}
-		scope, err := ParseScope(scopeRaw)
-		if err != nil {
-			return nil, err
-		}
-		cat, err := ParseCategory(catRaw)
-		if err != nil {
-			return nil, err
-		}
-
-		results = append(results, PlannerBusiness{
-			BusinessID:     bizID,
-			BusinessName:   bizName,
-			Scope:          scope,
-			Category:       cat,
-			LocationCount:  locCount,
-			YearsActive:    yearsActive,
-			ActiveYears:    activeYears,
-			LastActiveYear: lastYear,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("deals.ListPlannerBusinesses rows: %w", err)
 	}
 	return results, nil
 }

@@ -140,7 +140,6 @@ type SourceLimits struct {
 	MaxChunks        int
 	Resolve          ResolveLimits
 	Fetch            FetchLimits
-	Overpass         OverpassLimits
 }
 
 // ResolveLimits bounds one ResolveOffers request.
@@ -160,18 +159,6 @@ type FetchLimits struct {
 	MaxHeaderBytes        int64
 	MaxPageBytes          int64
 	MaxCaptionBytes       int64
-}
-
-// OverpassLimits holds the endpoints to try in order and bounds each attempt.
-type OverpassLimits struct {
-	BaseURLs         []string
-	Timeout          time.Duration
-	MaxResponseBytes int64
-}
-
-// TotalTimeout is the longest a scan can take if every endpoint times out.
-func (l OverpassLimits) TotalTimeout() time.Duration {
-	return time.Duration(len(l.BaseURLs)) * l.Timeout
 }
 
 // SourceLimitsFromConfig expects values already checked by config.Load.
@@ -203,11 +190,6 @@ func SourceLimitsFromConfig(cfg config.IngestConfig) SourceLimits {
 			MaxHeaderBytes:        cfg.Fetch.MaxHeaderBytes,
 			MaxPageBytes:          cfg.Fetch.MaxPageBytes,
 			MaxCaptionBytes:       cfg.Fetch.MaxCaptionBytes,
-		},
-		Overpass: OverpassLimits{
-			BaseURLs:         cfg.Overpass.BaseURLs,
-			Timeout:          seconds(cfg.Overpass.TimeoutSeconds),
-			MaxResponseBytes: cfg.Overpass.MaxResponseBytes,
 		},
 	}
 }
@@ -293,8 +275,8 @@ func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *ur
 			"outcome", saved.Outcome, "elapsed_ms", time.Since(seen).Milliseconds(), "error", saved.LastError)
 	}
 
-	if saved.Outcome == SourceCandidates && opts.Depth == 0 {
-		if stats, err := sourceLinkStats(ctx, pool, saved.Candidates); err == nil {
+	if (saved.Outcome == SourceCandidates || saved.Outcome == SourceNoCandidates) && opts.Depth == 0 {
+		if stats, err := sourceLinkStats(ctx, pool, saved); err == nil {
 			saved.Links = &stats
 		}
 	}
@@ -302,7 +284,7 @@ func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *ur
 
 	// Bounded depth-1 recursion: follow the next Limits.ChildLinksPerRun links that have not been
 	// checked yet, and await all child runs before returning.
-	if opts.Depth >= maxRecursiveDepth || saved.Outcome != SourceCandidates || ctx.Err() != nil {
+	if opts.Depth >= maxRecursiveDepth || (saved.Outcome != SourceCandidates && saved.Outcome != SourceNoCandidates) || ctx.Err() != nil {
 		return saved, nil
 	}
 	hops, err := nextSourceHops(ctx, pool, saved, opts.Limits.ChildLinksPerRun)
@@ -332,7 +314,7 @@ func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *ur
 					childEvent("Child check crashed; see server log.")
 				}
 			}()
-			childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1, ParentID: saved.ID, Limits: opts.Limits, Judge: opts.Judge, Gates: opts.Gates}
+			childOpts := SourceOptions{FocusMerchant: h.merchant, Depth: opts.Depth + 1, ParentID: saved.ID, Limits: opts.Limits, Judge: opts.Judge, Gates: opts.Gates, XPostFinder: opts.XPostFinder}
 			if _, err := CheckPublicSourceStream(ctx, pool, h.target, h.target.String(), gate, extractor, maxInputBytes, childOpts, onEvent); err != nil {
 				slog.Error("child source check failed", "url", h.target.String(), "parent", saved.CanonicalURL, "error", err)
 				childEvent("Child check could not be saved.")
@@ -342,7 +324,7 @@ func CheckPublicSourceStream(ctx context.Context, pool *pgxpool.Pool, target *ur
 	wg.Wait()
 
 	if ctx.Err() == nil {
-		if stats, err := sourceLinkStats(ctx, pool, saved.Candidates); err == nil {
+		if stats, err := sourceLinkStats(ctx, pool, saved); err == nil {
 			saved.Links = &stats
 			emit(StageEvent{Stage: StageLinks, State: StageOK, Summary: "links updated", Document: &saved})
 		}
@@ -507,8 +489,8 @@ func ListSourceDocuments(ctx context.Context, pool *pgxpool.Pool, recent int) ([
 		return nil, err
 	}
 	for i := range docs {
-		if docs[i].Outcome == SourceCandidates && docs[i].Depth == 0 {
-			stats, err := sourceLinkStats(ctx, pool, docs[i].Candidates)
+		if (docs[i].Outcome == SourceCandidates || docs[i].Outcome == SourceNoCandidates) && docs[i].Depth == 0 {
+			stats, err := sourceLinkStats(ctx, pool, docs[i])
 			if err != nil {
 				return nil, err
 			}

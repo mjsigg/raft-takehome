@@ -21,6 +21,7 @@ const (
 	IssueExtractionFailed IssueCode = "extraction_failed"
 	IssueSectionFailed    IssueCode = "section_failed"
 	IssueSectionsSkipped  IssueCode = "sections_skipped"
+	IssuePageUnread       IssueCode = "page_unread"
 	IssueOfferMalformed   IssueCode = "offer_malformed"
 	IssueOfferUngrounded  IssueCode = "offer_ungrounded"
 	IssueOfferDoubted     IssueCode = "offer_doubted"

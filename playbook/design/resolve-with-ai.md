@@ -50,7 +50,7 @@ One Sonnet call per offer, concurrent up to a limit, isolated failures, results 
 
 ## Build order
 1. Done. Typed resolver and parser with tests.
-2. Done, waiting for Michael. Live trial on about 8 real flagged offers, including ones that must **not** be fixed (Nike 10%, the Alamo concert). Show Michael before adding a button. Good fix cases: Hacienda's, Einstein Bros., and Ted's Bulletin on Dinova.
+2. Done, waiting for author review. Live trial on about 8 real flagged offers, including ones that must **not** be fixed (Nike 10%, the Alamo concert). Show the author before adding a button. Good fix cases: Hacienda's, Einstein Bros., and Ted's Bulletin on Dinova.
 3. Endpoint done. Next: accept, linked evidence at promotion, then the button and "Resolve all flagged".
 
 Later idea: follow child links by need (held, warned, or missing dates) instead of the first three.

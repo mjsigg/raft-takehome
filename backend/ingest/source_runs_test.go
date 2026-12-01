@@ -117,7 +117,7 @@ func TestSourceRunLifecycleAndHops(t *testing.T) {
 	if got := hopNames(); got != "b,c,d" {
 		t.Fatalf("hops after interruption = %q", got)
 	}
-	stats, err := sourceLinkStats(ctx, pool, parent.Candidates)
+	stats, err := sourceLinkStats(ctx, pool, parent)
 	if err != nil || stats != (LinkStats{Total: 5, Followed: 1, Failed: 1}) {
 		t.Fatalf("link stats = %+v, %v", stats, err)
 	}
@@ -153,6 +153,51 @@ func TestSourceRunLifecycleAndHops(t *testing.T) {
 	}
 	if mine != 3 {
 		t.Fatalf("listed %d documents, want the parent and two children", mine)
+	}
+}
+
+func TestEventScopedHops(t *testing.T) {
+	parent := SourceDocument{
+		CanonicalURL: "https://vetsfirst.org/2022-veterans-day-discounts-and-freebies/",
+		Blocks: []Block{
+			{
+				ID:   "b5",
+				Kind: BlockParagraph,
+				Text: "https://news.va.gov/109711/veterans-day-discounts-free-meals/",
+				Links: []Link{
+					{Text: "https://news.va.gov/109711/veterans-day-discounts-free-meals/", Href: "https://news.va.gov/109711/veterans-day-discounts-free-meals/"},
+				},
+			},
+			{
+				ID:   "b6",
+				Kind: BlockOther,
+				Text: "Monica Quinn",
+				Links: []Link{
+					{Text: "Monica Quinn", Href: "https://vetsfirst.org/author/monica-quinn/"},
+					{Text: "Updates", Href: "https://vetsfirst.org/category/updates/"},
+				},
+			},
+			{
+				ID:   "b8",
+				Kind: BlockOther,
+				Text: "FacebookTwitter",
+				Links: []Link{
+					{Text: "Facebook", Href: "https://www.facebook.com/sharer.php?u=%2F2022-veterans-day-discounts-and-freebies%2F"},
+					{Text: "Twitter", Href: "https://twitter.com/share?url=%2F2022-veterans-day-discounts-and-freebies%2F"},
+				},
+			},
+		},
+	}
+
+	hops := parentHops(parent)
+	if len(hops) != 1 {
+		t.Fatalf("parentHops returned %d hops (%+v), want 1", len(hops), hops)
+	}
+	if hops[0].target.String() != "https://news.va.gov/109711/veterans-day-discounts-free-meals/" {
+		t.Fatalf("hop target = %q", hops[0].target.String())
+	}
+	if hops[0].merchant != "" {
+		t.Fatalf("event-scoped hop merchant = %q, want empty", hops[0].merchant)
 	}
 }
 

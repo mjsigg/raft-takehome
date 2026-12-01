@@ -7,25 +7,23 @@ tags: [cloud-run, cloud-sql, deploy, secrets, demo]
 
 Optional bonus in the [brief](../challenge/brief.md). Docker Compose stays the required local path.
 
-## State (2026-11-29): set up, not deployed
-- Project `raft-takehome`, region `us-central1`.
-- APIs: Secret Manager, Cloud Run, Cloud Build, Artifact Registry, Cloud SQL Admin.
-- Runtime service account `raft-run`: read access to the `bws-access-token` secret, plus project role `roles/cloudsql.client`.
-- Cloud SQL `raft-db`: Postgres 16, `db-f1-micro`, zonal, 10 GB SSD, database and user `raft`. **Bills while it exists** (estimated about $10/month). It has a public IP; authorized networks have not been checked.
-- bws holds `DATABASE_URL` (Cloud SQL socket form, cloud only), `TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY`. Compose and `make run-ai` set their own local `DATABASE_URL` (read from the files, not retested).
+## Hosted demo (2026-12-01)
 
-## How
-- `scripts/gcp-setup.sh <project-id>` covers the first four APIs, `raft-run`, and the token secret. It does **not** cover Cloud SQL or the `cloudsql.client` role.
-- The image's `scripts/entrypoint.sh` runs `bws run` only when `BWS_ACCESS_TOKEN` is set.
-- Deploy needs: `raft-run`, the token via `--set-secrets`, `--add-cloudsql-instances`, `APP_CONFIG_PATH=../config/app.yaml`, `APP_CONFIG_OVERLAY=../config/gcp.yaml`, `--max-instances=1`.
-- Push-to-deploy needs a Cloud Build GitHub connection (browser authorization) and the work merged to `main`.
+- A temporary Cloud Run service in `password` mode (`config/gcp.yaml`), with one instance max, concurrency 200, 1 GiB, a 600s timeout, and the source check limit at 5. Data is in Cloud SQL. Migrations and starter data loaded into an empty database on first start. The link and password are shared separately.
+- It was deployed from a copy of the working tree holding only the app files.
+- Verified: 401 without or with a wrong login, 403 cross-site; headless Chrome ran location search, shop scan, a trip, and a source check, with the login sent only to the app's origin. The browser sign-in prompt was not tried by a person.
+- Take down: delete the Cloud Run service. That does **not** stop Cloud SQL charges; stop or delete the instance separately. Then remove the login secret.
 
-## Open
-- `seed_on_startup` is `false` and the GCP overlay is `read_only`, so a new hosted database would likely show no deals and visitors could not add any. Decide how the demo gets data before deploying.
-- Tested 2026-11-29: bws in the image loads all three secrets with the real token; Cloud SQL answers through `cloud-sql-proxy --gcloud-auth` with the bws credentials (no tables yet); no authorized networks are configured. Untested: the app on Cloud Run over the database socket, including first-start migrations.
-- Build service account permissions are unverified (policy read hit a rate limit). Check them if the first source deploy fails.
-- Before deploying, bring the latest app work into `gcp-hosting`.
-- `--min-instances=1` during the demo period avoids cold starts, at extra cost.
-
-## Footgun
+## Footguns
+- **bws token secret ends in a newline** (`gcp-setup.sh` pipes `security -w`), and the container exited with `Error decoding base64`. `entrypoint.sh` now strips it. The stored secret and setup script are unchanged.
+- **Never test a login with Playwright `extraHTTPHeaders`:** it sends the header to every host, including map tile servers. Add it in `route()` for the app's origin only.
+- Headless Chrome with Playwright `httpCredentials` hung on the Cloud Run URL (worked locally; curl's challenge flow worked). Cause unknown.
 - `TARGETARCH` is empty without BuildKit. The Dockerfile uses `apk --print-arch`.
+
+## Setup
+
+The [GCP setup script](../../scripts/gcp-setup.sh) enables the needed APIs and creates the service account and its access to one secret. Cloud SQL is provisioned separately.
+
+## Still open for a public deployment
+- `/api/geocode` calls public Nominatim without shared throttling. Add an application-wide limit before wider use. [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+- The shared login has no lockout and cannot tell users apart.

@@ -214,12 +214,16 @@ var resolveSchema = json.RawMessage(`{
   }
 }`)
 
-// resolveBlocks is what the model is shown of the page: the cited blocks, their neighbors, and the
-// headings above them.
+// resolveBlocks is what the model is shown of the page: the top 3 document header/title blocks,
+// the cited blocks, their neighbors, and the headings above them.
 func resolveBlocks(doc SourceDocument, cites Citations) []Block {
 	cited := slices.Concat(cites.Merchant, cites.Offer, cites.Details)
 	var near []Block
 	for i, b := range doc.Blocks {
+		if i < 3 {
+			near = append(near, b)
+			continue
+		}
 		from, to := max(0, i-resolveNeighbors), min(len(doc.Blocks), i+resolveNeighbors+1)
 		if slices.ContainsFunc(doc.Blocks[from:to], func(n Block) bool { return slices.Contains(cited, n.ID) }) {
 			near = append(near, b)
@@ -241,7 +245,7 @@ func resolveProblems(c SourceCandidate) string {
 	return strings.Join(problems, "; ")
 }
 
-func resolvePrompt(c SourceCandidate, page []Block, linked *linkedPage) (string, error) {
+func resolvePrompt(c SourceCandidate, doc SourceDocument, page []Block, linked *linkedPage) (string, error) {
 	offer, err := json.Marshal(struct {
 		ObservedListing
 		Citations
@@ -250,6 +254,13 @@ func resolvePrompt(c SourceCandidate, page []Block, linked *linkedPage) (string,
 		return "", err
 	}
 	var out strings.Builder
+	if doc.CanonicalURL != "" {
+		gateInfo := ""
+		if doc.GateKind != "" && doc.GateConfidence != nil {
+			gateInfo = fmt.Sprintf(" (page gate: %s, confidence: %.2f)", doc.GateKind, *doc.GateConfidence)
+		}
+		fmt.Fprintf(&out, "SOURCE: %s%s\n", doc.CanonicalURL, gateInfo)
+	}
 	fmt.Fprintf(&out, "OFFER: %s\nPROBLEM: %s\n\nPAGE\n", offer, resolveProblems(c))
 	for _, b := range page {
 		fmt.Fprintf(&out, "%s %s: %s\n", b.ID, b.Kind, b.Text)
@@ -706,7 +717,7 @@ func resolveOffer(ctx context.Context, client *http.Client, model SourceExtracto
 
 	// 3. Ask, and parse the answer
 	page := resolveBlocks(doc, *c.Citations)
-	prompt, err := resolvePrompt(c, page, linked)
+	prompt, err := resolvePrompt(c, doc, page, linked)
 	if err != nil {
 		return nil, err
 	}
@@ -737,9 +748,9 @@ func resolveOffer(ctx context.Context, client *http.Client, model SourceExtracto
 		text += "\n" + fixed.Linked.Excerpt
 	}
 	var (
-		wg          sync.WaitGroup
-		editJudged  *ai.ResolutionJudgment
-		editErr     error
+		wg         sync.WaitGroup
+		editJudged *ai.ResolutionJudgment
+		editErr    error
 	)
 	wg.Add(1)
 	go func() {

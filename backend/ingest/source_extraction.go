@@ -181,6 +181,11 @@ type SourceCandidate struct {
 	Overridable    bool              `json:"overridable,omitempty"` // a hint for the page; promotion checks again
 }
 
+// XPostFinder locates public X (Twitter) status post URLs for a handle when X_BEARER_TOKEN is unset.
+type XPostFinder interface {
+	FindXPostURLs(ctx context.Context, handle string, year int) ([]string, error)
+}
+
 // SourceOptions scopes a depth-1 follow-up run to a single merchant.
 type SourceOptions struct {
 	FocusMerchant string
@@ -197,6 +202,8 @@ type SourceOptions struct {
 	Gates ai.OfferGates
 	// FollowLinksOnly skips the page itself and follows its next unchecked links.
 	FollowLinksOnly bool
+	// XPostFinder locates public X status URLs for profile scraping when X_BEARER_TOKEN is unset.
+	XPostFinder XPostFinder
 }
 
 // SourcePrompts exposes the exact System 1 gate criteria, System 2 normalization

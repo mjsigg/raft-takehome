@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { reportServerError, useServerErrorPopup } from './notify';
 
 const SOURCE_ENDPOINT = '/api/source-documents';
 
@@ -157,7 +158,10 @@ type IntakeSettings = {
   stream_silence_seconds: number;
   child_links_per_run: number;
   username: string;
+  youtube_search_enabled?: boolean;
 };
+
+type SearchProvider = '' | 'bluesky' | 'youtube';
 
 // The server's username, recorded on overrides.
 const UsernameContext = createContext('');
@@ -218,6 +222,7 @@ function initialLiveStages(): LiveStage[] {
 const EXAMPLE_SOURCES = [
   { label: 'VA News 2026', url: 'https://news.va.gov/150505/2026-veterans-day-discounts-free-meals-offers/' },
   { label: 'VA Year-Round', url: 'https://news.va.gov/85765/veteran-discounts-available-year-round/' },
+  { label: 'DAV 2026 (PDF)', url: 'https://www.dav.org/wp-content/uploads/Veterans-Day-Discounts-2026.pdf' },
   { label: 'Yahoo Deals', url: 'https://www.yahoo.com/lifestyle/articles/best-veterans-day-deals-honor-171817800.html' },
   { label: 'Dinova Guide', url: 'https://www.dinova.com/dining-guide/veterans-day-guide/' },
   { label: 'Focus Daily (2021)', url: 'https://www.focusdailynews.com/2021-veterans-day-freebies-discounts/' },
@@ -354,6 +359,16 @@ function formatDuration(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+// Linked pages share a host, so the end of the path is what tells them apart.
+function shortPage(rawURL: string): string {
+  try {
+    const url = new URL(rawURL);
+    return url.pathname.split('/').filter(Boolean).pop() ?? url.hostname;
+  } catch {
+    return rawURL;
+  }
+}
+
 type OfferTally = { found: number; saved: number; possible: number; ready: number; review: number };
 
 // A doubted offer stays in review even when its business is already saved.
@@ -365,6 +380,20 @@ function offerGroup(c: SourceCandidate): Exclude<keyof OfferTally, 'found'> {
 
 function isMatched(c: SourceCandidate): boolean {
   return offerGroup(c) === 'saved' || offerGroup(c) === 'possible';
+}
+
+// A linked page keeps its own row only while there is something to do with it.
+function childNeedsAttention(r: IntakeRun): boolean {
+  if (r.status !== 'done') return true;
+  if (r.doc.run_state === 'interrupted') return true;
+  return r.doc.candidates.some(c => offerGroup(c) === 'ready' || offerGroup(c) === 'review');
+}
+
+// One line saying how a folded linked page ended.
+function childResult(doc: SourceDocument): string {
+  const tally = tallyOffers(doc);
+  if (tally.found === 0) return OUTCOME_LABELS[doc.outcome];
+  return `${tally.found} offers, all saved or possible matches`;
 }
 
 // Every offer is in exactly one group, so the groups add up to found.
@@ -402,18 +431,20 @@ function deriveStages(doc: SourceDocument, timings?: Partial<Record<StageKey, nu
   const urlSummary =
     doc.outcome === 'fetch_failed' ? 'fetch failed' : doc.outcome === 'unsupported' ? 'unsupported type' : `200 OK · ${doc.publisher}`;
 
+  // Parts of the source that gave no text, such as a PDF page the reader cannot open.
+  const unreadParts = doc.issues.filter(i => i.code === 'page_unread').length;
   const extractState: StageState =
     doc.outcome === 'fetch_failed' || doc.outcome === 'unsupported'
       ? 'skip'
       : doc.content_bytes || doc.content_hash
-        ? 'ok'
+        ? unreadParts > 0 ? 'warn' : 'ok'
         : 'warn';
   const extractSummary =
     extractState === 'skip'
       ? 'skipped'
-      : extractState === 'warn'
+      : !doc.content_bytes && !doc.content_hash
         ? 'not cached'
-        : `${formatBytes(doc.content_bytes)}${doc.content_hash ? ` · ${doc.content_hash.slice(0, 8)}` : ''}`;
+        : `${unreadParts > 0 ? `${unreadParts} page(s) unread · ` : ''}${formatBytes(doc.content_bytes)}${doc.content_hash ? ` · ${doc.content_hash.slice(0, 8)}` : ''}`;
 
   let contentState: StageState = 'skip';
   let contentSummary = 'skipped';
@@ -538,6 +569,21 @@ function InlineEditField({
   );
 }
 
+function currentYear(): number {
+  return new Date().getUTCFullYear();
+}
+
+// The dropdown must contain the page's year, or it shows a different one than it saves.
+function yearOptions(stated: number | null): number[] {
+  const first = Math.min(2020, stated ?? 2020);
+  const last = Math.max(currentYear() + 1, stated ?? 0);
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}
+
+function noYearMessage(count: number): string {
+  return `${count} offer${count === 1 ? ' has' : 's have'} no year and ${count === 1 ? 'was' : 'were'} skipped. Choose a year on the card.`;
+}
+
 function inferDefaultIDProof(requiresID: boolean | null, rawProof: string | null): (typeof ID_PROOFS)[number] {
   const p = (rawProof ?? '').toLowerCase();
   if (p.includes('dd-214') || p.includes('dd214')) return 'dd214';
@@ -556,6 +602,7 @@ function CompareCandidateCard({
   selected,
   externalPromoted,
   onToggleSelect,
+  onDismissedChange,
   onPromoted,
   canResolve,
   resolving,
@@ -573,6 +620,7 @@ function CompareCandidateCard({
   selected: boolean;
   externalPromoted: boolean;
   onToggleSelect: () => void;
+  onDismissedChange: (dismissed: boolean) => void;
   onPromoted: () => void;
   canResolve: boolean;
   resolving: boolean;
@@ -590,10 +638,12 @@ function CompareCandidateCard({
   );
   const [scope, setScope] = useState<(typeof SCOPES)[number]>(candidate.listing.scope ?? defaultScope);
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>(candidate.listing.category ?? 'food_drink');
-  const [year, setYear] = useState<number>(candidate.listing.year ?? 2026);
+  // 0 means the page gave no year; the reviewer must choose one.
+  const [year, setYear] = useState<number>(candidate.listing.year ?? 0);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'dismissed' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
+  useServerErrorPopup('Promote', errorMsg);
   const username = useContext(UsernameContext);
 
   useEffect(() => {
@@ -603,7 +653,7 @@ function CompareCandidateCard({
     setIDRequired(inferDefaultIDProof(candidate.listing.requires_id, candidate.listing.id_proof));
     setScope(candidate.listing.scope ?? defaultScope);
     setCategory(candidate.listing.category ?? 'food_drink');
-    setYear(candidate.listing.year ?? 2026);
+    setYear(candidate.listing.year ?? 0);
   }, [
     candidate.listing.observed_merchant,
     candidate.listing.offer_summary,
@@ -631,12 +681,12 @@ function CompareCandidateCard({
     return (
       <div className="tui-candidate tui-candidate-dismissed">
         <span className="tui-dim">Dismissed: {businessName}</span>
-        <button type="button" className="tui-link-btn" onClick={() => setStatus('idle')}>Undo</button>
+        <button type="button" className="tui-link-btn" onClick={() => { setStatus('idle'); onDismissedChange(false); }}>Undo</button>
       </div>
     );
   }
 
-  async function promote() {
+  async function promote(anotherOffer = false) {
     setStatus('saving');
     setErrorMsg('');
     try {
@@ -653,7 +703,8 @@ function CompareCandidateCard({
           category,
           year,
           status: 'active',
-          ...(needsOverride ? { override_reason: overrideReason.trim() } : {}),
+          ...(needsOverride ? { override_reason: overrideReason.trim() || 'Human verified' } : {}),
+          ...(anotherOffer ? { another_offer: true } : {}),
         }),
       });
       if (!response.ok) {
@@ -679,17 +730,12 @@ function CompareCandidateCard({
     isErrorCard ||
     businessName !== candidate.listing.observed_merchant ||
     offerSummary !== candidate.listing.offer_summary;
+  const yearMissing = year === 0;
+  const oldYear = year > 0 && year < currentYear();
   const overrideMissing = needsOverride && overrideReason.trim() === '';
 
   return (
     <div className={`tui-candidate${isErrorCard ? ' tui-candidate--error' : ''}`}>
-      {isErrorCard && (
-        <div className="tui-card-err-banner">
-          <span className="tui-mark tui-mark-fail">✕</span>
-          <span>Needs review: {candidate.error || 'failed validation'} — {blocked ? 'its evidence is not on the page, so it cannot be overridden' : 'a person can vouch for it with a reason'}</span>
-        </div>
-      )}
-      {!isErrorCard && candidate.warning && <p className="tui-warn-line">! {candidate.warning}</p>}
       <div className="tui-candidate-head">
         <div className="tui-candidate-title">
           <input
@@ -716,7 +762,67 @@ function CompareCandidateCard({
               : ''}
           #{index + 1}
         </span>
+        <div className="tui-card-actions">
+          {canResolve && status !== 'saved' && (
+            <button
+              type="button"
+              className="tui-chip"
+              disabled={busy || resolving || accepting || locked}
+              onClick={onResolve}
+            >
+              {resolving ? 'Resolving…' : resolution ? 'Re-resolve with AI ↻' : 'Resolve with AI'}
+            </button>
+          )}
+          {resolution?.verdict === 'fixed' && (resolution.changes?.length ?? 0) > 0 && status !== 'saved' && (
+            <button
+              type="button"
+              className="tui-bar-btn"
+              title="Apply the changes shown in the AI Reconciliation box below"
+              disabled={busy || resolving || accepting || locked}
+              onClick={onAccept}
+            >
+              {accepting ? 'Applying…' : 'Accept AI fix'}
+            </button>
+          )}
+          {status !== 'saved' && (
+            <button type="button" className="tui-dismiss-btn" disabled={locked} onClick={() => { setStatus('dismissed'); onDismissedChange(true); }}>Dismiss</button>
+          )}
+          <button
+            type="button"
+            className="tui-promote-btn"
+            disabled={locked || blocked || yearMissing}
+            title={yearMissing ? 'Choose a year first' : undefined}
+            onClick={() => void promote()}
+          >
+            {status === 'saved' ? 'Promoted ✓' : status === 'saving' ? 'Promoting…' : needsOverride ? 'Override & Promote' : 'Verify & Promote'}
+          </button>
+        </div>
       </div>
+      {status === 'error' && (
+        <div className="tui-card-action-error" role="alert" ref={el => el?.scrollIntoView({ block: 'nearest' })}>
+          <p className="tui-err-line">{plainPromoteError(errorMsg)}</p>
+          {/* Only a person can say a possible match is a different offer. */}
+          {candidate.db_match === 'possible' && (
+            <button type="button" className="tui-bar-btn" onClick={() => void promote(true)}>
+              It is a different offer: add it too
+            </button>
+          )}
+        </div>
+      )}
+      {resolveError && <p className="tui-err-line">Resolve: {resolveError}</p>}
+      {isErrorCard && (
+        <div className="tui-card-err-banner">
+          <span className="tui-mark tui-mark-fail">✕</span>
+          <span>Needs review: {candidate.error || 'failed validation'} — {blocked ? 'its evidence is not on the page, so it cannot be overridden' : 'a person can vouch for it with a reason'}</span>
+        </div>
+      )}
+      {yearMissing && status !== 'saved' && (
+        <p className="tui-warn-line">! The page gives no year for this offer. Choose a year below to promote it.</p>
+      )}
+      {oldYear && status !== 'saved' && (
+        <p className="tui-warn-line">! This offer is for <strong>{year}</strong>, not {currentYear()}. Promoting it adds {year} to the business's history.</p>
+      )}
+      {!isErrorCard && candidate.warning && <p className="tui-warn-line">! {candidate.warning}</p>}
 
       <div className="tui-compare-grid">
         <div className="tui-compare-col">
@@ -804,30 +910,18 @@ function CompareCandidateCard({
           <label className="tui-promote-field">
             <span className="tui-col-label">Year</span>
             <select value={year} disabled={locked} onChange={e => setYear(Number(e.target.value))}>
-              {[2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}
+              {yearMissing && <option value={0}>choose…</option>}
+              {yearOptions(candidate.listing.year).map(y => <option key={y} value={y}>{y}</option>)}
             </select>
           </label>
         </div>
         <div className="tui-promote-actions">
-          {canResolve && status !== 'saved' && (
-            <button
-              type="button"
-              className="tui-chip"
-              disabled={busy || resolving || accepting || locked}
-              onClick={onResolve}
-            >
-              {resolving ? 'Resolving…' : resolution ? 'Re-resolve with AI ↻' : 'Resolve with AI'}
-            </button>
-          )}
-          {status !== 'saved' && (
-            <button type="button" className="tui-dismiss-btn" disabled={locked} onClick={() => setStatus('dismissed')}>Dismiss</button>
-          )}
           {needsOverride && !blocked && status !== 'saved' && (
             <>
             <input
               className="tui-override-input"
-              aria-label="Why this offer is right"
-              placeholder="why is this right? (required)"
+              aria-label="Optional override note"
+              placeholder="optional note (defaults to 'Human verified')"
               maxLength={500}
               value={overrideReason}
               disabled={locked}
@@ -836,18 +930,8 @@ function CompareCandidateCard({
             <span className="tui-dim">Overriding as {username}</span>
             </>
           )}
-          <button
-            type="button"
-            className="tui-promote-btn"
-            disabled={locked || blocked || overrideMissing}
-            onClick={() => void promote()}
-          >
-            {status === 'saved' ? 'Promoted ✓' : status === 'saving' ? 'Promoting…' : needsOverride ? 'Override & Promote' : 'Verify & Promote'}
-          </button>
         </div>
       </div>
-      {status === 'error' && <p className="tui-err-line">{errorMsg}</p>}
-      {resolveError && <p className="tui-err-line">Resolve: {resolveError}</p>}
       {resolution && (
         <div className={`tui-resolve-box tui-resolve-box--${resolution.verdict}`}>
           <div className="tui-resolve-head">
@@ -928,22 +1012,17 @@ function CompareCandidateCard({
           {!resolution.still_doubted && resolution.warning && (
             <p className="tui-warn-line">! {resolution.warning}</p>
           )}
-          {resolution.verdict === 'fixed' && (resolution.changes?.length ?? 0) > 0 && status !== 'saved' && (
-            <div className="tui-resolve-actions">
-              <button
-                type="button"
-                className="tui-bar-btn"
-                disabled={busy || resolving || accepting || locked}
-                onClick={onAccept}
-              >
-                {accepting ? 'Applying…' : 'Accept & Apply Diff'}
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
   );
+}
+
+// The server's wording names a request field; say what the reviewer can do instead.
+function plainPromoteError(message: string): string {
+  return message
+    .replace(/^invalid input: /, '')
+    .replace(/; set another_offer to add this one too$/, '. If it is the same offer, dismiss this card.');
 }
 
 function canResolveCandidate(c: SourceCandidate): boolean {
@@ -978,9 +1057,12 @@ function PromoteCandidateList({
   const resolvableReviewIndices = reviewNewIndices.filter(idx => canResolveCandidate(doc.candidates[idx]));
 
   const [selected, setSelected] = useState<Set<number>>(() => new Set(readyNewIndices));
+  const [dismissed, setDismissed] = useState<Set<number>>(new Set());
+  const [bulkNote, setBulkNote] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState('');
   const [bulkError, setBulkError] = useState('');
+  useServerErrorPopup('Offers', bulkError);
   const [addedOffers, setAddedOffers] = useState<Set<number>>(new Set());
   const [resolving, setResolving] = useState<Set<number>>(new Set());
   const [resolveErrors, setResolveErrors] = useState<Record<number, string>>({});
@@ -997,6 +1079,8 @@ function PromoteCandidateList({
     setFilter('pending');
     setPromoted(existing);
     setAddedOffers(new Set());
+    setDismissed(new Set());
+    setBulkNote('');
     setSelected(new Set(freshReady));
     setBulkProgress('');
     setBulkError('');
@@ -1026,6 +1110,7 @@ function PromoteCandidateList({
         const problem: { error?: string } = await res.json().catch(() => ({}));
         const msg = problem.error || `Resolve failed (HTTP ${res.status})`;
         if (batch.length === 1) {
+          reportServerError('Resolve', msg);
           setResolveErrors(prev => ({ ...prev, [batch[0]]: msg }));
         } else {
           setBulkError(msg);
@@ -1067,6 +1152,7 @@ function PromoteCandidateList({
               if (ev.state === 'ok' && ev.resolution) {
                 setLiveResolutions(prev => ({ ...prev, [ev.index]: ev.resolution! }));
               } else if (ev.state === 'fail') {
+                reportServerError('Resolve', ev.error || 'Could not resolve offer.');
                 setResolveErrors(prev => ({ ...prev, [ev.index]: ev.error || 'Could not resolve offer.' }));
               }
             }
@@ -1099,7 +1185,9 @@ function PromoteCandidateList({
       });
       if (!res.ok) {
         const problem: { error?: string } = await res.json().catch(() => ({}));
-        setResolveErrors(prev => ({ ...prev, [idx]: problem.error || `Accept failed (HTTP ${res.status})` }));
+        const msg = problem.error || `Accept failed (HTTP ${res.status})`;
+        reportServerError('Accept', msg);
+        setResolveErrors(prev => ({ ...prev, [idx]: msg }));
         return;
       }
       setLiveResolutions(prev => {
@@ -1109,6 +1197,7 @@ function PromoteCandidateList({
       });
       onChanged(doc.id);
     } catch {
+      reportServerError('Accept', 'Network error accepting resolution.');
       setResolveErrors(prev => ({ ...prev, [idx]: 'Network error accepting resolution.' }));
     } finally {
       setAcceptingIdx(null);
@@ -1117,13 +1206,33 @@ function PromoteCandidateList({
 
   const unpromotedSelected = readyNewIndices.filter(idx => selected.has(idx));
   const allSelected = readyNewIndices.length > 0 && readyNewIndices.every(idx => selected.has(idx));
+  const overridableIndices = reviewNewIndices.filter(idx => doc.candidates[idx].overridable && !dismissed.has(idx));
+  const reviewSelected = overridableIndices.filter(idx => selected.has(idx));
+  const allReviewSelected = overridableIndices.length > 0 && reviewSelected.length === overridableIndices.length;
+
+  function setAll(indices: number[], on: boolean) {
+    setSelected(prev => {
+      const next = new Set(prev);
+      for (const idx of indices) {
+        if (on) next.add(idx);
+        else next.delete(idx);
+      }
+      return next;
+    });
+  }
 
   function toggleAll() {
-    if (allSelected) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(readyNewIndices));
-    }
+    setAll(readyNewIndices, !allSelected);
+  }
+
+  function setCardDismissed(idx: number, isDismissed: boolean) {
+    setDismissed(prev => {
+      const next = new Set(prev);
+      if (isDismissed) next.add(idx);
+      else next.delete(idx);
+      return next;
+    });
+    if (isDismissed) setAll([idx], false);
   }
 
   function toggleOne(idx: number) {
@@ -1148,7 +1257,7 @@ function PromoteCandidateList({
           id_required: inferDefaultIDProof(listing.requires_id, listing.id_proof),
           scope: listing.scope ?? defaultScope,
           category: listing.category ?? 'food_drink',
-          year: listing.year ?? 2026,
+          ...(listing.year ? { year: listing.year } : {}),
           status: 'active',
           another_offer: true,
         }),
@@ -1165,17 +1274,51 @@ function PromoteCandidateList({
     }
   }
 
-  async function promoteAllSelected() {
-    if (bulkBusy || unpromotedSelected.length === 0) return;
+  // An override vouches for every selected offer at once, so ask before sending it.
+  function overrideAllSelected() {
+    const dated = reviewSelected.filter(idx => doc.candidates[idx].listing.year);
+    const count = dated.length;
+    const skipped = reviewSelected.length - count;
+    if (count === 0) {
+      setBulkError(noYearMessage(skipped));
+      return;
+    }
+    if (!window.confirm(`Override and promote ${count} flagged offer${count === 1 ? '' : 's'}? Each is recorded as verified by you. Edits typed into individual cards are not included.${oldYearNote(dated)}${skipped ? ` ${noYearMessage(skipped)}` : ''}`)) return;
+    void promoteMany(dated, bulkNote.trim() || 'Human verified', skipped);
+  }
+
+  function oldYearNote(indices: number[]): string {
+    const years = indices.map(idx => doc.candidates[idx].listing.year ?? 0).filter(y => y > 0 && y < currentYear());
+    if (years.length === 0) return '';
+    const list = [...new Set(years)].sort().join(', ');
+    return `\n\nWARNING: ${years.length} of these ${years.length === 1 ? 'is' : 'are'} for an earlier year (${list}), not ${currentYear()}.`;
+  }
+
+  function promoteAllReady() {
+    const dated = unpromotedSelected.filter(idx => doc.candidates[idx].listing.year);
+    const skipped = unpromotedSelected.length - dated.length;
+    if (dated.length === 0) {
+      setBulkError(noYearMessage(skipped));
+      return;
+    }
+    const old = oldYearNote(dated);
+    if (old && !window.confirm(`Promote ${dated.length} offer${dated.length === 1 ? '' : 's'}?${old}`)) return;
+    void promoteMany(dated, undefined, skipped);
+  }
+
+  // overrideReason is set only for flagged offers.
+  async function promoteMany(indices: number[], overrideReason?: string, skippedNoYear = 0) {
+    if (bulkBusy || indices.length === 0) return;
     setBulkBusy(true);
     setBulkError('');
     let done = 0;
     let failed = 0;
+    const problems: string[] = [];
 
-    for (const idx of unpromotedSelected) {
+    for (const idx of indices) {
       const candidate = doc.candidates[idx];
       if (!candidate) continue;
-      setBulkProgress(`Promoting ${done + 1}/${unpromotedSelected.length}…`);
+      setBulkProgress(`Promoting ${done + failed + 1}/${indices.length}…`);
       try {
         const res = await fetch(`${SOURCE_ENDPOINT}/${encodeURIComponent(doc.id)}/promote`, {
           method: 'POST',
@@ -1188,8 +1331,9 @@ function PromoteCandidateList({
             id_required: inferDefaultIDProof(candidate.listing.requires_id, candidate.listing.id_proof),
             scope: candidate.listing.scope ?? defaultScope,
             category: candidate.listing.category ?? 'food_drink',
-            year: candidate.listing.year ?? 2026,
+            year: candidate.listing.year,
             status: 'active',
+            ...(overrideReason ? { override_reason: overrideReason } : {}),
           }),
         });
         if (res.ok) {
@@ -1197,18 +1341,22 @@ function PromoteCandidateList({
           setPromoted(prev => new Set(prev).add(idx));
         } else {
           failed++;
+          const problem: { error?: string } = await res.json().catch(() => ({}));
+          problems.push(`${candidate.listing.observed_merchant}: ${problem.error || `HTTP ${res.status}`}`);
         }
       } catch {
         failed++;
+        problems.push(`${candidate.listing.observed_merchant}: network error`);
       }
     }
 
     if (done > 0) onChanged(doc.id);
     setBulkBusy(false);
     setBulkProgress(done > 0 ? `Promoted ${done} deal${done === 1 ? '' : 's'} ✓` : '');
-    if (failed > 0) {
-      setBulkError(`${failed} candidate${failed === 1 ? '' : 's'} failed to promote.`);
-    }
+    const notices: string[] = [];
+    if (failed > 0) notices.push(`${failed} candidate${failed === 1 ? '' : 's'} failed to promote. ${problems.join(' · ')}`);
+    if (skippedNoYear > 0) notices.push(noYearMessage(skippedNoYear));
+    if (notices.length > 0) setBulkError(notices.join(' '));
   }
 
   if (doc.candidates.length === 0) {
@@ -1253,7 +1401,7 @@ function PromoteCandidateList({
               type="button"
               className="tui-promote-btn"
               disabled={bulkBusy || unpromotedSelected.length === 0}
-              onClick={() => void promoteAllSelected()}
+              onClick={promoteAllReady}
             >
               {bulkBusy
                 ? bulkProgress || 'Promoting…'
@@ -1292,6 +1440,36 @@ function PromoteCandidateList({
               <span className="tui-mark tui-mark-warn">!</span>
             </div>
           </div>
+          {overridableIndices.length > 0 && (
+            <div className="tui-bulk-bar">
+              <div className="tui-bulk-left">
+                <button type="button" className="tui-bar-btn" disabled={bulkBusy} onClick={() => setAll(overridableIndices, !allReviewSelected)}>
+                  {allReviewSelected ? 'Deselect all' : `Select all (${overridableIndices.length})`}
+                </button>
+                <span className="tui-dim">{reviewSelected.length} of {overridableIndices.length} flagged selected</span>
+              </div>
+              <div className="tui-bulk-right">
+                {bulkProgress && <span className="tui-mark-ok">{bulkProgress}</span>}
+                <input
+                  className="tui-override-input"
+                  aria-label="Optional note for all selected overrides"
+                  placeholder="optional note (defaults to 'Human verified')"
+                  maxLength={500}
+                  value={bulkNote}
+                  disabled={bulkBusy}
+                  onChange={e => setBulkNote(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="tui-promote-btn"
+                  disabled={busy || bulkBusy || resolving.size > 0 || reviewSelected.length === 0}
+                  onClick={overrideAllSelected}
+                >
+                  {bulkBusy ? 'Promoting…' : `Override & Promote Selected (${reviewSelected.length})`}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="tui-candidates">
             {visibleReview.map(idx => (
               <CompareCandidateCard
@@ -1304,6 +1482,7 @@ function PromoteCandidateList({
                 selected={selected.has(idx)}
                 externalPromoted={promoted.has(idx)}
                 onToggleSelect={() => toggleOne(idx)}
+                onDismissedChange={isDismissed => setCardDismissed(idx, isDismissed)}
                 onPromoted={() => {
                   setPromoted(prev => new Set(prev).add(idx));
                   onChanged(doc.id);
@@ -1341,6 +1520,7 @@ function PromoteCandidateList({
                 selected={selected.has(idx)}
                 externalPromoted={promoted.has(idx)}
                 onToggleSelect={() => toggleOne(idx)}
+                onDismissedChange={isDismissed => setCardDismissed(idx, isDismissed)}
                 onPromoted={() => {
                   setPromoted(prev => new Set(prev).add(idx));
                   onChanged(doc.id);
@@ -1745,14 +1925,55 @@ function StageInspector({
   }
 }
 
+type ListRow =
+  | { kind: 'run'; run: IntakeRun }
+  | { kind: 'folded'; parentID: string; children: ReadonlyArray<{ key: string; doc: SourceDocument }> };
+
+// What a search result offers, following its check: start it, watch it, or retry it.
+function ResultAction({ run, alreadySaved, enabled, slotsFull, onRun, onView }: {
+  run: IntakeRun | undefined;
+  alreadySaved: boolean;
+  enabled: boolean;
+  slotsFull: boolean;
+  onRun: () => void;
+  onView: (key: string) => void;
+}) {
+  if (!run) {
+    if (alreadySaved) return <span className="tui-mark-ok">In DB ✓</span>;
+    return (
+      <button type="button" className="tui-run-btn" disabled={!enabled} onClick={onRun}>
+        {slotsFull ? 'Queue →' : 'Run pipeline →'}
+      </button>
+    );
+  }
+  const failed = run.status === 'error'
+    || (run.status === 'done' && (run.doc.outcome === 'fetch_failed' || run.doc.outcome === 'extraction_failed' || run.doc.run_state === 'interrupted'));
+  const label = failed ? 'Failed' : run.status === 'queued' ? 'Queued' : run.status === 'running' ? 'Running…' : 'Checked ✓';
+  return (
+    <span className="tui-result-action">
+      <button type="button" className="tui-link-btn" onClick={() => onView(run.key)} title="Show this check">
+        {run.status === 'running' && <span className="tui-spinner" aria-hidden="true" />} {label}
+      </button>
+      {failed && (
+        <button type="button" className="tui-run-btn" disabled={!enabled} onClick={onRun}>Retry →</button>
+      )}
+    </span>
+  );
+}
+
 export function SourceIntake({
   onClose,
   embedded = false,
   initialURL = '',
+  active = true,
+  onInitialURLUsed,
 }: {
   onClose?: () => void;
   embedded?: boolean;
   initialURL?: string;
+  // False while another screen is shown. The component stays loaded so checks keep reporting.
+  active?: boolean;
+  onInitialURLUsed?: () => void;
 }) {
   const [enabled, setEnabled] = useState<boolean | undefined>();
   const [timezone, setTimezone] = useState<string>('UTC');
@@ -1763,15 +1984,23 @@ export function SourceIntake({
   const [runs, setRuns] = useState<IntakeRun[]>([]);
   const [runFilter, setRunFilter] = useState<'all' | 'ok' | 'warn' | 'fail'>('all');
   const [searchingWeb, setSearchingWeb] = useState(false);
+  const [searchProvider, setSearchProvider] = useState<SearchProvider>('');
+  const [autoCheck, setAutoCheck] = useState(true);
+  // A ref, so unticking the box while a search is still running takes effect.
+  const autoCheckRef = useRef(true);
   const [webSearchError, setWebSearchError] = useState('');
   const [webResults, setWebResults] = useState<{ area_label: string; sources: Array<{ title: string; url: string; reason: string; already_registered: boolean }> } | null>(null);
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
+  const [openFolds, setOpenFolds] = useState<Record<string, boolean>>({});
   const [selectedRunKey, setSelectedRunKey] = useState<string>('');
   const [selectedStage, setSelectedStage] = useState<StageKey>('verify_url');
   const [url, setURL] = useState(initialURL);
 
   useEffect(() => {
-    if (initialURL) setURL(initialURL);
+    if (!initialURL) return;
+    setURL(initialURL);
+    // So that sending the same link again fills the box again.
+    onInitialURLUsed?.();
   }, [initialURL]);
   const [activeCount, setActiveCount] = useState(0);
   const [queuedCount, setQueuedCount] = useState(0);
@@ -1784,7 +2013,16 @@ export function SourceIntake({
 
   type SubmitOpts = { focusMerchant?: string; depth?: number; bypassGate?: boolean; overrideReason?: string; parentID?: string; followLinks?: boolean };
   const queueRef = useRef<Array<{ key: string; rawURL: string; label: string; opts?: SubmitOpts }>>([]);
-  const MAX_CONCURRENT_RUNS = 4;
+  // The server runs this many source checks at once (ingest.max_concurrent_runs).
+  const MAX_CONCURRENT_RUNS = 5;
+  // A search shows this many results, and checks the new ones among them.
+  const SEARCH_RESULTS = 5;
+  const BUSY_RETRIES = 10;
+  const BUSY_RETRY_MS = 3000;
+  // What is queued or running, mapped to its card. A ref, so a fast second click sees the first.
+  const inFlightRef = useRef(new Map<string, string>());
+  // Following a page's links and checking the page itself are different jobs.
+  const jobKey = (url: string, opts?: SubmitOpts) => `${opts?.followLinks ? 'links ' : ''}${url}`;
 
   useEffect(() => {
     if (activeCount === 0) return;
@@ -1835,6 +2073,71 @@ export function SourceIntake({
     return () => controller.abort();
   }, []);
 
+  useServerErrorPopup('Source check', loadError);
+
+  // Brings the cards up to date with what the server has saved. Cards this tab is still
+  // streaming are left alone: their live progress is newer than anything saved.
+  async function resyncRuns() {
+    try {
+      const response = await fetch(SOURCE_ENDPOINT);
+      if (!response.ok) return;
+      const parsed = parseSourceList(await response.json());
+      if (!parsed.ok) return;
+      const saved = new Map(parsed.value.documents.map(doc => [doc.id, doc]));
+      setRuns(prev => {
+        const shown = new Set<string>();
+        const streaming = new Set(prev.flatMap(r => (r.status === 'queued' || r.status === 'running' ? [r.submittedURL] : [])));
+        let changed = false;
+        const next = prev.map(item => {
+          if (item.status !== 'done') return item;
+          shown.add(item.doc.id);
+          const doc = saved.get(item.doc.id);
+          if (!doc || JSON.stringify(doc) === JSON.stringify(item.doc)) return item;
+          changed = true;
+          return { ...item, doc };
+        });
+        const added: IntakeRun[] = parsed.value.documents
+          .filter(doc => !shown.has(doc.id) && !streaming.has(doc.canonical_url) && !streaming.has(doc.original_url))
+          .map(doc => ({ key: doc.id, status: 'done', doc }));
+        return changed || added.length > 0 ? [...added, ...next] : prev;
+      });
+    } catch {
+      // The next return or poll tries again.
+    }
+  }
+
+  // Resync on coming back, whether from another screen or another browser tab.
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    if (active && !wasActiveRef.current) void resyncRuns();
+    wasActiveRef.current = active;
+    if (!active) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void resyncRuns();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [active]);
+
+  // After a reload this tab has no live stream for a check the server is still running, so
+  // ask until it is no longer running.
+  const savedAsRunning = runs.some(r => r.status === 'done' && r.doc.run_state === 'running');
+  useEffect(() => {
+    if (!active || !savedAsRunning) return;
+    const timer = window.setInterval(() => void resyncRuns(), 3000);
+    return () => window.clearInterval(timer);
+  }, [active, savedAsRunning]);
+
+  // A run can fail in several places, so report each failed run once from here.
+  const reportedRunsRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const run of runs) {
+      if (run.status !== 'error' || reportedRunsRef.current.has(run.key)) continue;
+      reportedRunsRef.current.add(run.key);
+      reportServerError('Source check', `${run.submittedURL}: ${run.message}`);
+    }
+  }, [runs]);
+
   // Promoting changes what is saved, so read the document again.
   async function refreshDoc(docID: string) {
     try {
@@ -1850,15 +2153,24 @@ export function SourceIntake({
 
   function submitURL(rawURL: string, opts?: SubmitOpts) {
     const trimmed = rawURL.trim();
-    if (!enabled || !settings || !trimmed) return;
+    if (!enabled || !settings || !trimmed) return undefined;
     setLoadError('');
+    const job = jobKey(trimmed, opts);
+    const existing = inFlightRef.current.get(job);
+    if (existing) {
+      setSelectedRunKey(existing);
+      setLoadError('That URL is already queued or running.');
+      return undefined;
+    }
     const runKey = `run-${Date.now()}-${++runSeqRef.current}`;
+    inFlightRef.current.set(job, runKey);
     const label = opts?.focusMerchant ? `${trimmed} [depth 1 · ${opts.focusMerchant}]` : trimmed;
     setRuns(prev => [{ key: runKey, status: 'queued', submittedURL: label, parentID: opts?.parentID }, ...prev]);
     setSelectedRunKey(runKey);
     queueRef.current.push({ key: runKey, rawURL: trimmed, label, opts });
     setQueuedCount(queueRef.current.length);
     drainQueue();
+    return runKey;
   }
 
   function drainQueue() {
@@ -1873,6 +2185,7 @@ export function SourceIntake({
 
   async function executeRun(runKey: string, trimmed: string, label: string, opts?: SubmitOpts) {
     if (!settings) {
+      inFlightRef.current.delete(jobKey(trimmed, opts));
       activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
       setActiveCount(activeRunsRef.current);
       drainQueue();
@@ -1897,7 +2210,7 @@ export function SourceIntake({
 
     try {
       resetSilenceTimer();
-      const response = await fetch(SOURCE_ENDPOINT, {
+      const send = () => fetch(SOURCE_ENDPOINT, {
         method: 'POST',
         signal: controller.signal,
         headers: {
@@ -1914,6 +2227,13 @@ export function SourceIntake({
           ...(opts?.followLinks ? { follow_links: true } : {}),
         }),
       });
+      let response = await send();
+      // Another tab or a Resolve can hold a server slot. Nothing has run yet, so ask again.
+      for (let attempt = 0; response.status === 429 && attempt < BUSY_RETRIES; attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, BUSY_RETRY_MS));
+        resetSilenceTimer();
+        response = await send();
+      }
       if (!response.ok) {
         const problem: { error?: string } = await response.json().catch(() => ({}));
         const message = problem.error || 'Could not check this source.';
@@ -2084,29 +2404,57 @@ export function SourceIntake({
         item.status === 'running' && (item.key === runKey || item.key.startsWith(childPrefix))
           ? { key: item.key, status: 'error', submittedURL: item.submittedURL, message, parentID: item.parentID }
           : item)));
+      inFlightRef.current.delete(jobKey(trimmed, opts));
       activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
       setActiveCount(activeRunsRef.current);
       drainQueue();
     }
   }
 
+  // Starts the first new results together. Each gets its own card, so one that fails does not
+  // stop the others. Nothing is promoted without a person.
+  function checkFirstResults(sources: NonNullable<typeof webResults>['sources']) {
+    const fresh = [...new Set(sources.filter(src => !src.already_registered).map(src => src.url.trim()))]
+      .filter(Boolean)
+      .slice(0, SEARCH_RESULTS);
+    const started = fresh.map(src => submitURL(src)).filter(Boolean);
+    if (started[0]) setSelectedRunKey(started[0]);
+  }
+
+  // Runs are listed newest first, so the first match is the current one for a result.
+  function latestRunFor(rawURL: string): IntakeRun | undefined {
+    const url = rawURL.trim();
+    return runs.find(r => (r.status === 'done' ? r.doc.canonical_url === url || r.doc.original_url === url : r.submittedURL === url));
+  }
+
   async function runWebQuery(query: string) {
     setSearchingWeb(true);
     setWebSearchError('');
+    setWebResults(null);
     try {
       const res = await fetch('/api/sources/discover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, provider: searchProvider }),
       });
       if (!res.ok) {
         const problem: { error?: string } = await res.json().catch(() => ({}));
-        setWebSearchError(problem.error || 'Could not run web search.');
+        const msg = problem.error || 'Could not run source search.';
+        reportServerError('Source search', msg);
+        setWebSearchError(msg);
         return;
       }
-      setWebResults(await res.json());
+      const found: NonNullable<typeof webResults> = await res.json();
+      // One row per address, new pages ahead of ones already saved, so what is shown is what
+      // gets checked.
+      const unique = [...new Map(found.sources.map(src => [src.url.trim(), src])).values()];
+      const shown = [...unique.filter(src => !src.already_registered), ...unique.filter(src => src.already_registered)]
+        .slice(0, SEARCH_RESULTS);
+      setWebResults({ ...found, sources: shown });
+      if (autoCheckRef.current) checkFirstResults(shown);
     } catch {
-      setWebSearchError('Network error running web search.');
+      reportServerError('Source search', 'Network error running source search.');
+      setWebSearchError('Network error running source search.');
     } finally {
       setSearchingWeb(false);
     }
@@ -2117,10 +2465,19 @@ export function SourceIntake({
   const topDocIDs = new Set(runs.flatMap(r => (r.status === 'done' && !r.doc.depth ? [r.doc.id] : [])));
   const isNested = (r: IntakeRun) =>
     topDocIDs.has(parentIDOf(r)) && !(r.status === 'done' && !r.doc.depth);
-  const orderedRuns = runs.filter(r => !isNested(r)).flatMap(r => [
-    r,
-    ...(r.status === 'done' ? runs.filter(c => isNested(c) && parentIDOf(c) === r.doc.id) : []),
-  ]);
+  // Under "All", linked pages with nothing to do fold into one line below their parent.
+  // A status filter asks for those runs by name, so it folds nothing.
+  const listRows = runs.filter(r => !isNested(r)).flatMap((r): ListRow[] => {
+    if (r.status !== 'done') return [{ kind: 'run', run: r }];
+    const children = runs.filter(c => isNested(c) && parentIDOf(c) === r.doc.id);
+    const folds = (c: IntakeRun) => runFilter === 'all' && c.key !== selectedRunKey && !childNeedsAttention(c);
+    const folded = children.flatMap(c => (c.status === 'done' && folds(c) ? [{ key: c.key, doc: c.doc }] : []));
+    return [
+      { kind: 'run', run: r },
+      ...children.filter(c => !folds(c)).map((run): ListRow => ({ kind: 'run', run })),
+      ...(folded.length > 0 ? [{ kind: 'folded', parentID: r.doc.id, children: folded } as const] : []),
+    ];
+  });
 
   const activeRun = runs.find(r => r.key === selectedRunKey) ?? runs[0];
 
@@ -2150,7 +2507,7 @@ export function SourceIntake({
                 aria-expanded={settingsOpen}
                 onClick={() => setSettingsOpen(v => !v)}
               >
-                ⚙
+                <span className="gear-icon" aria-hidden="true">⚙</span>
               </button>
             </>
           )}
@@ -2207,9 +2564,9 @@ export function SourceIntake({
             <span className="tui-prompt" aria-hidden="true">&gt;</span>
             <input
               id="source-url"
-              aria-label="Public source URL or web search query"
+              aria-label="Public source URL or search query"
               type="text"
-              placeholder="paste one or more https://... URLs (space/comma separated) or type a web search query"
+              placeholder="Paste public URLs or enter a city or merchant to search"
               required
               maxLength={4096}
               value={url}
@@ -2220,19 +2577,47 @@ export function SourceIntake({
               {searchingWeb ? 'Searching…' : /^https?:\/\//i.test(url.trim()) ? (activeCount >= MAX_CONCURRENT_RUNS ? 'Queue pipeline' : 'Run pipeline') : 'Search / Run'}
             </button>
           </div>
+          <label className="tui-setting-field">
+            <span className="tui-col-label">Search on</span>
+            <select
+              value={searchProvider}
+              disabled={searchingWeb || !enabled}
+              onChange={event => setSearchProvider(event.target.value as SearchProvider)}
+            >
+              <option value="">Web (AI)</option>
+              <option value="bluesky">Bluesky</option>
+              <option value="youtube" disabled={!settings?.youtube_search_enabled}>
+                {settings?.youtube_search_enabled ? 'YouTube' : 'YouTube (API key required)'}
+              </option>
+            </select>
+          </label>
+          <label className="tui-auto-check" title={`Each check can use paid AI services. Pages already checked are skipped. You still review and promote offers yourself.`}>
+            <input
+              type="checkbox"
+              checked={autoCheck}
+              onChange={event => {
+                autoCheckRef.current = event.target.checked;
+                setAutoCheck(event.target.checked);
+              }}
+            />
+            <span>Check new results automatically, up to {SEARCH_RESULTS} (uses AI)</span>
+          </label>
           <div className="tui-examples" aria-label="Example source URLs">
-            {EXAMPLE_SOURCES.map(example => (
-              <button
-                key={example.url}
-                type="button"
-                className="tui-chip"
-                disabled={!enabled}
-                title={`Run or queue ${example.url}`}
-                onClick={() => submitURL(example.url)}
-              >
-                {example.label}
-              </button>
-            ))}
+            {EXAMPLE_SOURCES.map(example => {
+              const busyURL = runs.some(r => (r.status === 'queued' || r.status === 'running') && r.submittedURL === example.url);
+              return (
+                <button
+                  key={example.url}
+                  type="button"
+                  className="tui-chip"
+                  disabled={!enabled || busyURL}
+                  title={busyURL ? 'Already queued or running' : `Run or queue ${example.url}`}
+                  onClick={() => submitURL(example.url)}
+                >
+                  {busyURL && <span className="tui-spinner" aria-hidden="true" />} {example.label}
+                </button>
+              );
+            })}
           </div>
         </form>
 
@@ -2243,35 +2628,34 @@ export function SourceIntake({
         </div>
 
         {webResults && (
-          <div className="tui-contract-box" role="region" aria-label="Top web search results">
+          <div className="tui-contract-box" role="region" aria-label="Source search results">
             <div className="tui-inspector-head">
-              <span className="tui-verb">Top web leads · {webResults.area_label} ({webResults.sources.length})</span>
+              <span className="tui-verb">Search leads · {webResults.area_label} ({webResults.sources.length})</span>
               <button type="button" className="tui-link-btn" onClick={() => setWebResults(null)}>Hide</button>
             </div>
             {webResults.sources.length === 0 ? (
               <p className="tui-dim">No public deal URLs found for this query.</p>
             ) : (
               <div className="tui-candidates">
-                {webResults.sources.map(src => (
-                  <div key={src.url} className="tui-candidate-head">
+                {webResults.sources.map((src, srcIdx) => (
+                  <div key={`${src.url}-${srcIdx}`} className="tui-candidate-head">
                     <div style={{ minWidth: 0 }}>
                       <a href={src.url} target="_blank" rel="noopener noreferrer" className="tui-inline-link">
                         {src.title || src.url} ↗
                       </a>
                       <div className="tui-dim">{src.reason}</div>
                     </div>
-                    {src.already_registered ? (
-                      <span className="tui-mark-ok">In DB ✓</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="tui-run-btn"
-                        disabled={!enabled}
-                        onClick={() => submitURL(src.url)}
-                      >
-                        {activeCount >= MAX_CONCURRENT_RUNS ? 'Queue →' : 'Run pipeline →'}
-                      </button>
-                    )}
+                    <ResultAction
+                      run={latestRunFor(src.url)}
+                      alreadySaved={src.already_registered}
+                      enabled={Boolean(enabled)}
+                      slotsFull={activeCount >= MAX_CONCURRENT_RUNS}
+                      onRun={() => submitURL(src.url)}
+                      onView={key => {
+                        setSelectedRunKey(key);
+                        setExpandedRuns(prev => ({ ...prev, [key]: true }));
+                      }}
+                    />
                   </div>
                 ))}
               </div>
@@ -2313,13 +2697,48 @@ export function SourceIntake({
             {runs.length === 0 && enabled && !loadError && (
               <p className="tui-dim">Submit a public URL above to run the 5-stage contract pipeline.</p>
             )}
-            {orderedRuns.filter(run => {
+            {listRows.filter(row => {
+              if (row.kind === 'folded') return true;
+              const run = row.run;
               if (runFilter === 'all' || run.status === 'running' || run.status === 'queued') return true;
               if (run.status === 'error') return runFilter === 'fail';
               const st = deriveStages(run.doc, run.timings);
               const tone = st.some(s => s.state === 'fail') ? 'fail' : st.some(s => s.state === 'warn') ? 'warn' : 'ok';
               return tone === runFilter;
-            }).map(run => {
+            }).map(row => {
+              if (row.kind === 'folded') {
+                const open = !!openFolds[row.parentID];
+                const failed = row.children.filter(c => c.doc.outcome === 'fetch_failed' || c.doc.outcome === 'extraction_failed').length;
+                return (
+                  <div key={`folded-${row.parentID}`} className="tui-folded">
+                    <button
+                      type="button"
+                      className="tui-folded-toggle"
+                      aria-expanded={open}
+                      onClick={() => setOpenFolds(prev => ({ ...prev, [row.parentID]: !open }))}
+                    >
+                      {open ? '▾' : '▸'} {row.children.length} linked page{row.children.length === 1 ? '' : 's'} with nothing to review
+                      {failed > 0 ? ` · ${failed} failed` : ''}
+                    </button>
+                    {open && row.children.map(child => (
+                      <button
+                        key={child.key}
+                        type="button"
+                        className="tui-folded-row"
+                        title={child.doc.canonical_url}
+                        onClick={() => {
+                          setSelectedRunKey(child.key);
+                          setExpandedRuns(prev => ({ ...prev, [child.key]: true }));
+                        }}
+                      >
+                        <span className="tui-verb">{child.doc.focus_merchant || shortPage(child.doc.canonical_url)}</span>
+                        <span className="tui-dim">{childResult(child.doc)}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              }
+              const run = row.run;
               const isSelectedRun = activeRun?.key === run.key;
               const childClass = isNested(run) ? ' tui-run-block--child' : '';
               if (run.status === 'queued') {
@@ -2408,7 +2827,7 @@ export function SourceIntake({
                   >
                     <span className="tui-stage-arrow" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
                     <span className="tui-verb" title={run.doc.canonical_url}>
-                      {isNested(run) ? run.doc.focus_merchant || run.doc.canonical_url : run.doc.publisher}
+                      {isNested(run) ? run.doc.focus_merchant || shortPage(run.doc.canonical_url) : run.doc.publisher}
                     </span>
                     {run.doc.run_state === 'interrupted' && <span className="tui-err-text">interrupted</span>}
                     <span className="tui-time">{formatTime(run.doc.last_checked_at, timezone)}</span>

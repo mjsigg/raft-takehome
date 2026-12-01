@@ -32,14 +32,11 @@ example.com is blocked and asks for an override reason; page override and offer 
 - No map pins: deals have no coordinates (decisions.md, known gap 3).
 - Overpass categories: `shop=bakery` and `shop=coffee` become retail, hotels become attractions, unknown becomes food.
 
-### Waiting on Michael
+### Waiting on the author
 - "Resolve with AI": review the trial, and the decision above. Cap of 20 is confirmed.
 - Review the answer-key labels in `backend/ingest/testdata/answer-key/key.json`; Claude wrote them.
 - Categories: are the four right, with a secondary label (OSM tag words, one tag -> category table) on the business?
 - Year-round discounts stay held on purpose, for the override demo.
-- Stop the old `map-poc` process (PID 69045) that holds port 8080? Until then use `APP_PORT=8081`. The main dev database is at schema 9; the first `make up-ai` migrates it.
-- The worktree `~/workspace/raft-takehome-gcp` still has its own uncommitted files (copied here as of 2026-11-29 23:01). Another session may own it.
-- Cloud SQL `raft-db` bills now (about $10 a month, estimated) and is unused.
 
 ### Then, for the submission
 1. Seed data, so a first launch is not empty.
@@ -64,7 +61,7 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - **Pipeline:** `source_pipeline.go` stage procedures, one saved issue list, and a trace test for 23 endings. A rejected section once lost 23 merchants while the run showed green; that can no longer happen silently.
 - **Small fixes:** metro dropdown field names, local-shop crawl outcome check, year inference, prompt display, promote counts.
 - **Grounding:** case and quote style are ignored; a merchant may be the label directly before the quote (`Name --`), or anywhere on a page Jev calls single-venue. Evidence keeps the page's own wording. Replaying the three stored runs: all 39 rejections now pass and no earlier pass breaks. The Cattlemens one was an old year rule, already fixed.
-- **Answer key:** 20 offers on 4 saved texts in `backend/ingest/testdata/answer-key/`, labeled by Claude from the page text and **not yet reviewed by Michael**. An offline test checks that each quote grounds to its own merchant and to no other on a roundup. `make answer-key` grades live Claude.
+- **Answer key:** 20 offers on 4 saved texts in `backend/ingest/testdata/answer-key/`, labeled by Claude from the page text and **not yet reviewed by the author**. An offline test checks that each quote grounds to its own merchant and to no other on a roundup. `make answer-key` grades live Claude.
 - **Live answer-key run (Haiku, 4 calls, 2026-11-29):** 20 of 20 found and grounded. Eligibility 18/18, ID 20/20, ID proof 20/20, dates and year 18/20, location 14/19. Location errors are "dine-in only" and "in-store only" stored as places (4) and an Alamo answer that is arguably right (1). Alamo dates are stated elsewhere on its page, so the quote check leaves them out. Two extras passed: an Alamo concert that is not a military offer, and Bonefish's year-round 10% discount.
 - **Splitter:** long sections are packed from whole page blocks (`packBlocks`), so listings are no longer cut after "St." or "Nov.". The old cut made "Pizza" and "Restaurants" into merchants and lost Freddy's on VA News. One live rerun each: VA News 64 passed and 1 for review; military.com 212 passed and 0 for review (176 before, partly because the stored run had lost whole sections).
 - **Trials, 2026-11-29, code not in the repo:** one Jev run over 20 hand-written offers (9 good, 11 bad), three questions each, cutoff 0.5: one offer per request caught all 11 bad and kept all 9 good, about 0.1s each; ten per request wrongly held one good offer. The questions were written knowing the bad cases, so this is optimistic. Sonnet second pass, 6 calls: 4 right, 1 correct-looking fix refused by the parser, 1 wrong (it swapped the Alamo concert for a different, already extracted offer).
@@ -80,8 +77,8 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - **Switched to blocks (2026-11-29).** `normalizeOffers` uses citations; the page hash covers block layout; a title that repeats the offer below it is dropped. All 23 pipeline traces match the old behavior except hashes and byte counts. Answer key, 1 live run: 20 of 20 found and every graded field right; the concert and the 10% discount were held.
 - **Browser, stack `raft-test` on 8091 (migrations 012 to 014 applied, 64 deals kept):** example.com page override records username and reason and still finds nothing; Dinova held 4 of 30 and Hacienda's burrito was vouched for and shows the override badge; VA Year-Round held all 173, with 1 section failed; VA News 64 passed, 2 held, 1 warned, Freddy's, AAFES, and Prince St. Pizza correct. The wrong "Restaurants" deal from the first run is still in that test database.
 - **Quotes path deleted.** One extraction path remains. Offers saved before blocks cite nothing, so they must be checked again before they can be promoted.
-- **`gcp-hosting` merged** (through e9917a1), plus that worktree's uncommitted Dockerfile, entrypoint, and hosting notes as of 23:01 on 2026-11-29. Verified: the image builds with and without BuildKit, and a clean no-key `docker compose up --build` migrates to 14, serves the app, and blocks example.com. Compose does not pass a bws token, so local runs never use the cloud database. Nothing was deployed.
-- **An override covers one run.** A cached overridden result used to be reused, so a plain re-run of example.com showed an override nobody made, with no name. Found by Michael in the browser; overridden results are no longer reused (tested).
+- **`gcp-hosting` merged** (through e9917a1), plus its uncommitted Dockerfile, entrypoint, and hosting notes. Verified: the image builds with and without BuildKit, and a clean no-key `docker compose up --build` migrates to 14, serves the app, and blocks example.com. Compose does not pass a bws token, so local runs never use the cloud database. Nothing was deployed.
+- **An override covers one run.** A cached overridden result used to be reused, so a plain re-run of example.com showed an override nobody made, with no name. Found by the author in the browser; overridden results are no longer reused (tested).
 - **Counts that add up:** every offer is saved, possible match, ready, or review; CompareAndPromote shows a check only when all are saved. Normalize shows how many text blocks any offer cites and lists the rest. The browser re-reads a page after promoting.
 - **Makefile:** `make up`, `up-ai`, `run`, `run-ai`, `down`, `logs`, `db`, `build`, `test`.
 
@@ -96,7 +93,6 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 
 ### Environment notes
 - Test stack: Compose project `raft-verify` on ports 8090 and 5545, with keys, running the code from before the stage restructure. Rebuild with `make up-ai COMPOSE_PROJECT_NAME=raft-verify APP_PORT=8090 POSTGRES_PORT=5545`. Remove it and its data with `docker compose -p raft-verify down -v`. Its military.com result predates issues and will be reused; use a gate bypass or a fresh stack for a live check.
-- An old `map-poc` process (PID 69045) holds port 8080.
 
 ### Next Steps (superseded by 2026-11-30)
 1. **Review the answer key** labels, then decide whether to keep service modes (dine-in, in-store) out of `location_scope`.
@@ -132,7 +128,6 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
   - Added immutable `cleaned_text` + `content_hash` caching (`007_source_content_cache.sql`), `last_error` persistence (`008_source_error.sql`), per-stage SSE streaming on `POST /api/source-documents`, per-candidate computed states (`complete` / `incomplete` / `error` + `missing_fields`), depth-1 anchor follow-up (`detail_url` + `focus_merchant`), and inline click-to-edit promotion overrides.
   - Built the full-focus centered 2-pane TUI Source Intake modal (`frontend/src/source-intake.tsx`) with settings cog (`⚙`), runtime TypeScript boundary parsers, and `ErrorBoundary` (`frontend/src/error-boundary.tsx`).
   - Removed the Overpass nearby-places POC (`backend/places/`, `server/map_poc.go`, `frontend/src/veterans-day.tsx`) and wired `frontend/src/main.tsx` directly to tracked Postgres deals (`GET /api/deals`, `GET /api/metros`, `GET /api/planner`, `POST /api/ai/itinerary`).
-- **Global Playbook:** Added `~/workspace/first-mate/playbook/coding/go-conventions.md` and linked it from `~/workspace/first-mate/playbook/index.md`.
 
 ### Next Steps (superseded)
 1. **Multi-year baseline seed (`data/seed_deals.json`):** Add a crisp reproducible multi-year Veterans Day dataset (2021–2026) across San Antonio, San Diego, and Norfolk so the map, Planner streaks, and AI Itinerary are rich out of the box on `docker compose up --build`.
@@ -190,7 +185,6 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 - **HTTP server & local Postgres:**
   - Added `backend/server/server.go` (Go 1.22 `http.ServeMux`: `GET /api/health`, `GET /api/metros`, `GET /api/deals`, `GET /api/planner` defaulting to nationwide when `?metro=` is omitted, `errors.Is` → HTTP 400 mapping, static SPA serving) and `backend/main.go` (top-down preflight → connect → migrate → serve → graceful shutdown).
   - Added `docker-compose.yml` with `postgres:16-alpine` healthcheck and persistent volume.
-- **Global playbook update:** Added Rule #5 (**Composition Over Inheritance**) to `~/workspace/first-mate/playbook/coding/preferences.md` and `index.md`.
 - **Verification:** `CGO_ENABLED=0 go build -buildvcs=false ./... && go test -v ./... && go vet ./...` passes cleanly across all packages.
 
 ### Next Steps
@@ -229,3 +223,58 @@ This is a take-home judged on design and tradeoffs. Prefer small fixes a reviewe
 4. Build Go backend (`db`, `ingest`, `analytics`, `ai` [contract agent + Jev + Claude + fallback], `api` + SSE).
 5. Build React/TS frontend (KPI strip + Leaflet map with Google Maps deep-link + Planner matrix/chart + Live Navigator & HITL Triage panel).
 6. Verify full `docker compose up --build` end-to-end + write `README.md` with architecture & tradeoffs + grant GitHub read access to RAFT reviewers.
+
+## 2026-11-30 — DAV override blocked on a possible match
+
+- A Needs Review card that was also a possible match (DAV, Ziggi's Coffee) was rejected by the separate-offer check and had no way to send `another_offer`. The card's error now offers it and scrolls into view.
+- Checked on a database copy: the other 22 pending DAV overrides save as is, and Ziggi's saves with `another_offer`.
+- Not reproduced: a click with no visible response.
+- Added `promote saved` and `promote failed` server log lines; before this, the handler logged nothing.
+- Server errors now show as top-center pop-ups (8s countdown, hover pauses). Report them with `reportServerError` or `useServerErrorPopup` in `frontend/src/notify.ts`.
+- Restyled the planner dock and Find & Add Deals to the app's light green palette (layout unchanged; raw text stays monospace). Moved progress into the Events button; 'Deal pinned' is now 'Brand has a deal' with the offer text. The separate design/field-guide worktree was not touched.
+- Needs Review has Select all and Override & Promote Selected (asks to confirm; skips dismissed and non-overridable cards; never sends another_offer).
+- Candidate card actions (resolve, accept AI fix, dismiss, promote, add-as-different-offer) are at the card's top right.
+- Child (linked) pages get their own row only while running, failed to finish, or holding offers to review; the rest fold into one expandable line under the parent. Status filters show all.
+- Built the Plan route conditions pop-up and fixed four planner bugs (see playbook/design/trip-planner.md).
+- Trip routes are plotted with numbered stops at name-matched OSM branches; hours are shown, not scheduled. Chat tables now wrap.
+- Reviewed businesses with two 2026 listings (read-only): found PDF row shifting and rescan duplicates; see playbook footguns. No data changed.
+- Root cause of DAV errors is the PDF parser, not model variance (see playbook footguns). Corrects the saved-wrong count from 3 to at least 5. No data or parser code changed.
+- Fixed PDF row pairing (23 of 68 DAV rows were wrong, now 0). Page 1 and saved data untouched.
+- `make test` now runs database tests in a temporary database. A PDF page with no text is reported as a `page_unread` issue.
+- Duplicate in-flight source checks are refused (server, under the registry lock) and the browser no longer queues the same URL twice.
+- Trip stops lead with the deal's source link; each itinerary lists factors as used, context or not checked, including past Nov 11 weather. No traffic or news source exists.
+- The itinerary endpoint streams real build steps (`server/trip.go`); the panel shows them while computing and keeps them on failure.
+- Routes are scheduled (`ai/schedule.go`): readable offer time limits and simple OSM hours, estimated travel and dwell time, best order of up to 8 stops. Holiday rules and ambiguous text stay unknown.
+- 2026-12-01: Removed the "peak traffic" mode (a flat 1.45× on estimated travel, no traffic data) from the API, projections, planner UI and prompt; the prompt now says there is no traffic data. Trip plans still report traffic as not checked. Still open: "best city" and dollar-value claims.
+- 2026-12-01: Removed Ask Planner and the city projections box (UI, `/api/ai/plan-query`, `/api/planner/projections`, "best city" ranking, participation probabilities). The kept estimators moved to `deals/estimates.go`; the trip planner still shows estimated dollar values.
+- 2026-12-01: Removed dollar-value estimates, the priority choice, and the Planner tab with `GET /api/planner` (empty without saved locations). Trips rank by years on record; ties are alphabetical or nearer.
+- 2026-12-01: `docker compose up` passed from an empty database, with and without sample data, no keys (working folder, not a clean clone). Database tests passed with -race against that temporary Postgres.
+- 2026-12-01: Added history strength (low 1, medium 2, high 3+ years with an active listing, years always shown) to deals and trip stops; trips rank by it. Stops are now "up to" 3/5/8, with limits in the README. 8080 data: 274 low, 17 medium, 0 high. `make test` passed.
+- 2026-12-01: OpenStreetMap lookups (trip and shop scan) now try 3 times with 2s and 5s waits, report retries in trip progress, show a plain error (raw error only logged), and the Itinerary has Try again. The Chicago search that failed succeeded live on try 3 after about 51s.
+- 2026-12-01: Deployment readiness check. `make test` and the production frontend build passed on `source-run-lifecycle`. Cloud SQL was running, runtime IAM was in place, and the region had no Cloud Run service. Recorded the private smoke-test sequence, demo data choice, and public read endpoints to review in [GCP hosting](playbook/ops/gcp-hosting.md). No cloud changes were made.
+- 2026-12-01: Removed the maps.mail.ru Overpass server; raised the Overpass limit 15s -> 30s; each server attempt is now logged (host, ms, cause); trips are recorded in Events. Live Chicago trip then FAILED: both remaining servers hit our 30s limit on all 3 tries (97s). Earlier single sample with a long limit: overpass-api.de 47s, kumi none in 75s. Open: make the branch query cheaper or add an approved server.
+- 2026-12-01: Trips no longer fail when the location lookup, weather or AI briefing fails; the result lists what was tried, with Try again. Weather now runs alongside the other steps.
+- 2026-12-01: Found places are now kept (migration 016). A local offer promoted from a scanned shop's website gets its coordinates when name and website match exactly one place. Trips use saved locations and saved places first, search only unanswered names (30 days, within ~2 km of an earlier start), save results, and ignore saved locations over 25 km away. Location rows now require only coordinates. `make test` passed; not yet exercised against live Overpass. Existing deals and earlier scans are not backfilled. DB backup taken before migrating 8080.
+- 2026-12-01: Trip locations use Geoapify (`GEOAPIFY_KEY`) when set; Overpass otherwise and for shop scans. Trial before building: geocoding name search matched 10/20 near Chicago (13.7s) and 14/20 near San Antonio (9.0s); the Places name search matched 0 as called. Live Chicago trip: 19/60 found, 5 stops in 37s; repeat from the same start 3.5s with no search. No opening hours from Geoapify. Open: .env.example not updated for GEOAPIFY_KEY.
+- 2026-12-01: City search now only moves the map. The shop scan is a manual button labeled optional and possibly slow; it still uses Overpass. Removed the README claim of Google Places connectors in production. Open: combine scan categories, cancel old scans, reliable scan provider.
+- 2026-12-01: While a trip builds, the map shows its 15-mile (25 km) search area with a pulsing edge (1.5s; static with reduced motion) and hides the click-search circle until done. Verified in headless Chrome with a held, faked request.
+- 2026-12-01: Geoapify matches now get a Place Details request for opening hours (migration 017 `hours_checked`; places saved without a check are looked up again; a failed request keeps saved hours). Live Chicago: hours on 2 of 5 stops, 15s first, 4.9s repeat. Trip sweep lightened to a quick lap, pause, repeat (1.7s cycle). DB backup taken before 017.
+- 2026-12-01: A source search now starts the first 5 unchecked results in parallel (checkbox, on by default). Browser limit raised to 5 to match the server; a 429 busy reply is retried 10 times at 3s. Verified with faked responses only, not live AI.
+- 2026-12-01: Fixed a screen crash: a trip with a start and no stops sent `"stops": null` (reproduced by `ai/empty_trip_test.go`). It now sends an empty list, the screen also guards it, and the summary says when no nearby location was found instead of blaming filters.
+- 2026-12-01: With no stops, distance, travel and hours factors now say not checked instead of used.
+- 2026-12-01: Find & Add Deals now stays loaded (hidden) after its first visit, so streams and the browser queue survive switching screens; saved checks re-read on return and tab focus, and every 3s while the server reports one running. Verified in headless Chrome with faked checks.
+- 2026-12-01: Trips plan only active offers by default; "Include unverified offers" opts in (API `include_unverified` replaces `only_confirmed`). All three UI promote paths send status active.
+- 2026-12-01: A source search now shows at most 5 unique results (new first); the rest are discarded. Fixed Events labeling sites like wogx.com as X scrapes (label only; processing already matched X exactly).
+- 2026-12-01: Geoapify: 20 requests in flight (was 5), still 4/s; 25s limit per trip lookup with finished results kept; slow requests (>=3s) and total time logged; pacing no longer reserves slots for abandoned requests. A Brooklyn lookup had taken 73s with 2 timeouts.
+- 2026-12-01: Live after the Geoapify change: fresh Atlanta lookup, 60 names, 22.6s (21 found, none unanswered; trip 27s; 20 requests took >=3s; no 429). Repeat Brooklyn searched only 2 names; one timed out twice again (21s, trip 26s). Open: a name that keeps timing out slows every repeat trip there.
+- 2026-12-01: Replaced sample seed with starter data: 12 offers for 2026 (4 local: San Antonio 3, Norfolk 1; 8 national) and 2021 history for 7 chains; quotes script-matched to downloaded pages; no San Diego local offer verified; live updates removed. Compose seeds an empty database by default.
+- 2026-12-01: Fresh `docker compose up` with no keys loaded the starter data (12 offers, 7 Medium and 5 Low history, 4 map locations, no verified badges). A no-key San Antonio trip returned 3 local stops but took 97s waiting on Overpass for the chains. Open: that wait.
+- 2026-12-01: Removed Overpass entirely. Shop scan uses Geoapify Places; no-key trips use saved locations only and say so (no fallback wait); scan button disabled without a key; status "Confirmed" now displays as "Active"; health reports `location_search`.
+- 2026-12-01: Live full path passed in a throwaway stack with keys: scan -> shop site -> Jev hold -> override -> promote -> map pin at the scanned address (Killeen, a year-round discount). The pin needed the merchant name corrected to the scanned shop's name first; the extracted name was the page headline. 5 downtown San Antonio sites and a homepage sweep of 274 more outside it found few sites that mention a discount. Five web-search checks ran at once, all 200 in 33-70s.
+- 2026-12-01: Fixed "Brand has a deal" on unrelated shops (The Alamo matched Alamo Farms). Local offers now match only on the full name; national brands keep looser matching.
+- 2026-12-01: Year safeguards (UI): a missing year is no longer set to 2026 (promote disabled until chosen; bulk skips it and says so), older years show a warning and a bulk confirm, and the Year dropdown now includes the page's year (it showed another year for 2017). Verified with a stubbed source. `make test` and the frontend build passed.
+- 2026-12-01: Added `password` access mode (one shared login for every request) and deployed `raft-demo` to Cloud Run, using the existing `raft-db`. First revision failed on a newline in the bws token secret; the entrypoint now strips it. `make test` passed before the entrypoint change.
+- 2026-12-01: Rewrote the README around the challenge brief (requirement mapping, AI use and controls, design tradeoffs, side paths, unbuilt directions, limits) and updated stale parts of the architecture record. Removed claims with no measurement behind them (share of pages with no offer, Jev latency).
+- 2026-12-01: Security pass: unexpected server errors no longer return internal text; business websites must be http(s) (a `javascript:` address could be stored through the business endpoint and shown as a link); added no-sniff and no-framing headers.
+- 2026-12-01: `govulncheck` reported 13 reachable vulnerabilities in `x/net`, `x/text`, and `pgx`. Upgraded to x/net 0.62.0, x/text 0.43.0, pgx 5.9.2; Go 1.26 (toolchain 1.26.11) and `golang:1.26-alpine`. `make test`, an uncached Docker build, and a clean no-key start passed. `npm audit` found none. A rescan after the upgrade is pending.
+- 2026-12-01: Tried a trip chat (AI classified questions, code answered; 25/25 expected readings on its own test set) and removed it: it did not feel useful. Replaced the free-written briefing with a trip report: at a glance, check before you go, how it was built, weather by year (migration 018), and offer history. AI now only chooses highlights from the app's sentences, for a focus the user picks.

@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +26,8 @@ type HealthResponse struct {
 	Timezone        string      `json:"timezone"`
 	GraderProvider  ai.Provider `json:"grader_provider"`
 	PlannerProvider ai.Provider `json:"planner_provider"`
+	// LocationSearch says whether trip lookups and the shop scan can search.
+	LocationSearch bool `json:"location_search"`
 }
 
 type MetrosResponse struct {
@@ -37,11 +42,6 @@ type DealsResponse struct {
 	Metro *deals.Metro          `json:"metro"`
 	Year  deals.Year            `json:"year"`
 	Deals []deals.NavigatorDeal `json:"deals"`
-}
-
-type PlannerResponse struct {
-	Metro      *deals.Metro            `json:"metro"`
-	Businesses []deals.PlannerBusiness `json:"businesses"`
 }
 
 type ErrorResponse struct {
@@ -63,6 +63,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 			Timezone:        cfg.App.Timezone,
 			GraderProvider:  aiSvc.GraderProvider,
 			PlannerProvider: aiSvc.PlannerProvider,
+			LocationSearch:  cfg.Secrets.GeoapifyAPIKey != "",
 		})
 	})
 
@@ -144,34 +145,6 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		})
 	})
 
-	// GET /api/planner?metro= (metro omitted => nationwide across all metros)
-	mux.HandleFunc(string(RoutePlanner), func(w http.ResponseWriter, r *http.Request) {
-		var metroID deals.MetroID
-		var metroMeta *deals.Metro
-		if rawMetro := r.URL.Query().Get("metro"); rawMetro != "" {
-			parsed, err := deals.ParseMetro(rawMetro)
-			if err != nil {
-				writeDomainError(w, err)
-				return
-			}
-			metroID = parsed.ID
-			metroMeta = &parsed
-		}
-
-		businesses, err := deals.ListPlannerBusinesses(r.Context(), pool, metroID)
-		if err != nil {
-			writeDomainError(w, err)
-			return
-		}
-		if businesses == nil {
-			businesses = []deals.PlannerBusiness{}
-		}
-		writeJSON(w, http.StatusOK, PlannerResponse{
-			Metro:      metroMeta,
-			Businesses: businesses,
-		})
-	})
-
 	// POST /api/triage — persist human-in-the-loop triage decision and broadcast via SSE.
 	mux.HandleFunc(string(RouteTriage), func(w http.ResponseWriter, r *http.Request) {
 		var in deals.TriageInput
@@ -223,6 +196,9 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		writeJSON(w, http.StatusCreated, update)
 	})
 
+	events := newEventLog(100)
+	registerEventRoutes(mux, events)
+
 	// POST /api/ai/itinerary — on-demand Veterans Day plan + Google Maps deep-link.
 	mux.HandleFunc(string(RouteItinerary), func(w http.ResponseWriter, r *http.Request) {
 		var req ai.ItineraryRequest
@@ -230,6 +206,12 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
+		focus, err := ai.ParseReportFocus(string(req.ReportFocus))
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		req.ReportFocus = focus
 		if req.Metro != "" {
 			m, err := deals.ParseMetro(string(req.Metro))
 			if err != nil {
@@ -237,6 +219,19 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 				return
 			}
 			req.Metro = m.ID
+		}
+		if req.StartMinute != nil && (*req.StartMinute < 0 || *req.StartMinute >= 24*60) {
+			writeError(w, http.StatusBadRequest, "start_minute must be a time of day")
+			return
+		}
+		tripDate := nextVeteransDay(time.Now())
+		weekday := tripDate.Weekday()
+		req.Weekday = &weekday
+		for _, id := range req.HeldIDs {
+			if _, err := deals.ParseIDProof(string(id)); err != nil {
+				writeDomainError(w, err)
+				return
+			}
 		}
 		year, err := deals.ParseYear(cfg.App.CurrentYear)
 		if err != nil {
@@ -248,11 +243,61 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 			writeDomainError(w, err)
 			return
 		}
-		plan, err := aiSvc.Planner.PlanItinerary(r.Context(), req, candidates)
+		if req.Start != nil {
+			start, err := deals.ParseCoords(req.Start.Lat, req.Start.Lon)
+			if err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			req.Start = &start
+		}
+		limits := ingest.SourceLimitsFromConfig(cfg.Ingest)
+		// The map search and the model call can outlast the server's usual write deadline.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ingest.LookupTimeLimit() + time.Duration(cfg.AI.ExtractionTimeoutSeconds)*time.Second + limits.WriteGrace))
+		deps := tripDeps{
+			highlights: aiSvc.Highlighter,
+			history: func(ctx context.Context, ids []string) (map[string][]deals.PastOffer, error) {
+				return deals.PastOffers(ctx, pool, ids)
+			},
+			locationCredit: locationCredit(cfg.Secrets.GeoapifyAPIKey != ""),
+			branches: func(ctx context.Context, req ai.ItineraryRequest, candidates []deals.NavigatorDeal) (map[string]ai.StopPlace, error) {
+				var search func(context.Context, deals.Coords, []string) (map[string]ingest.Branch, error)
+				if geoapify := geoapifyLimits(cfg); geoapify.APIKey != "" {
+					search = func(ctx context.Context, start deals.Coords, names []string) (map[string]ingest.Branch, error) {
+						return ingest.FindBranchesGeoapify(ctx, start, ai.NearbyMeters, names, geoapify)
+					}
+				}
+				return findStopBranches(ctx, req, candidates, databasePlaces(pool), search)
+			},
+			weather: func(ctx context.Context, req ai.ItineraryRequest) (deals.HistoricalWeather, error) {
+				// A metro start shares one cached weather row per metro. Other places cache by position.
+				areaKey, label := string(req.Metro), "the trip start"
+				if req.Metro != "" {
+					label = "the metro center"
+				}
+				return deals.GetOrFetchNov11Weather(ctx, pool, areaKey, label, *req.Start, cfg.App.CurrentYear)
+			},
+		}
+
+		// A page that asks for a stream sees each step as it happens.
+		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			send, stop := openStream(w, r.Context(), limits.Heartbeat)
+			defer stop()
+			plan, err := buildLoggedTrip(r, events, req, candidates, deps, func(s tripStep) { send("step", s) })
+			if err != nil {
+				send("error", ErrorResponse{Error: err.Error()})
+				return
+			}
+			plan.TripDate = tripDate.Format("2006-01-02")
+			send("result", plan)
+			return
+		}
+		plan, err := buildLoggedTrip(r, events, req, candidates, deps, func(tripStep) {})
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
+		plan.TripDate = tripDate.Format("2006-01-02")
 		writeJSON(w, http.StatusOK, plan)
 	})
 
@@ -278,10 +323,13 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 		AvailableModels:      cfg.AI.AvailableModels,
 		Timezone:             cfg.App.Timezone,
 		BaseClaude:           aiSvc.Extractor,
+		YouTubeAPIKey:        cfg.Secrets.YouTubeAPIKey,
+		Geoapify:             geoapifyLimits(cfg),
 		Username:             cfg.App.Username,
 		Judge:                aiSvc.OfferJudge,
 		Gates:                ai.OfferGates{Hold: cfg.AI.OfferGate, SupportWarn: cfg.AI.OfferGate, SupportHold: cfg.AI.SupportHold},
 		ResolveOffersMax:     cfg.Ingest.Resolve.MaxOffers,
+		Events:               events,
 	}
 	if aiSvc.Extractor != nil {
 		intakeSettings.Resolver = aiSvc.Extractor.WithModel(cfg.AI.ClaudeModel)
@@ -304,7 +352,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 	}
 
 	// Every mutating route, including AI ones, follows the configured access mode and body limit.
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !requestAllowed(cfg.Server.Access, r) {
 				writeError(w, http.StatusForbidden, "Changes are not available here.")
@@ -313,6 +361,21 @@ func New(cfg config.Config, pool *pgxpool.Pool, aiSvc ai.Service, broker *Broker
 			r.Body = http.MaxBytesReader(w, r.Body, cfg.Server.MaxRequestBytes)
 		}
 		mux.ServeHTTP(w, r)
+	})
+	if cfg.Server.Access == config.AccessPassword {
+		return securityHeaders(requireLogin(cfg.Secrets.Login, app))
+	}
+	return securityHeaders(app)
+}
+
+// securityHeaders stops other sites framing the app and browsers guessing content types.
+// The default referrer policy is kept: the map tile server requires a referrer.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -331,7 +394,9 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		errors.Is(err, ai.ErrInvalidResponse):
 		writeError(w, http.StatusBadGateway, err.Error())
 	default:
-		writeError(w, http.StatusInternalServerError, err.Error())
+		// An unexpected error can carry database details, so it is logged, not returned.
+		slog.Error("request failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "Something went wrong on the server. The details are in its log.")
 	}
 }
 
@@ -343,4 +408,14 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, ErrorResponse{Error: msg})
+}
+
+// A trip searches for branches of the best-ranked businesses only, to keep one map query small.
+
+// geoapifyLimits has an empty key when no Geoapify key is configured.
+func geoapifyLimits(cfg config.Config) ingest.GeoapifyLimits {
+	return ingest.GeoapifyLimits{
+		BaseURL: cfg.Ingest.Geoapify.BaseURL, APIKey: cfg.Secrets.GeoapifyAPIKey,
+		Timeout: time.Duration(cfg.Ingest.Geoapify.TimeoutSeconds) * time.Second,
+	}
 }
